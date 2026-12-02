@@ -1,0 +1,85 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { supabase, type Pricelist } from "../lib/supabase";
+import { fmtRp, fmtTanggal, hargaNet } from "../lib/util";
+
+interface Baris {
+  barang_id: number;
+  harga: number;
+  diskon: string;
+  barang: { nama: string; kode_pabrik: string | null; kode_accurate: string | null; isi_per_coly: number | null; isi_satuan: string | null };
+  sebelum?: { harga: number; diskon: string };
+}
+
+export default function PricelistDetail() {
+  const { id } = useParams();
+  const [pl, setPl] = useState<Pricelist | null>(null);
+  const [baris, setBaris] = useState<Baris[]>([]);
+  const [file, setFile] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const { data: p } = await supabase.from("pricelist").select("*").eq("id", id).single();
+      if (!p) return;
+      setPl(p);
+      const { data: h } = await supabase.from("harga")
+        .select("barang_id, harga, diskon, barang(nama, kode_pabrik, kode_accurate, isi_per_coly, isi_satuan)")
+        .eq("pricelist_id", id).order("barang_id");
+      // pricelist sebelumnya dari pabrik yang sama
+      const { data: prev } = await supabase.from("pricelist").select("id")
+        .eq("pabrik_id", p.pabrik_id).lt("berlaku_dari", p.berlaku_dari)
+        .order("berlaku_dari", { ascending: false }).limit(1);
+      const sebelum = new Map<number, { harga: number; diskon: string }>();
+      if (prev?.[0]) {
+        const { data: hp } = await supabase.from("harga").select("barang_id, harga, diskon").eq("pricelist_id", prev[0].id);
+        (hp ?? []).forEach((x) => sebelum.set(x.barang_id, x));
+      }
+      setBaris(((h ?? []) as any[]).map((x) => ({ ...x, sebelum: sebelum.get(x.barang_id) })));
+      if (p.file_path) {
+        const { data: s } = await supabase.storage.from("pricelist").createSignedUrl(p.file_path, 3600);
+        setFile(s?.signedUrl ?? null);
+      }
+    })();
+  }, [id]);
+
+  if (!pl) return <p>Memuat…</p>;
+  return (
+    <>
+      <div className="kepala">
+        <div>
+          <h1>{pl.nama}</h1>
+          <p>Berlaku dari {fmtTanggal(pl.berlaku_dari)} · sumber {pl.sumber} {pl.catatan && `· ${pl.catatan}`}</p>
+        </div>
+        <div className="baris">
+          {file && <a href={file} target="_blank" rel="noreferrer"><button className="kedua">Lihat file asli</button></a>}
+          <Link to="/pricelist"><button className="kedua">Kembali</button></Link>
+        </div>
+      </div>
+      <div className="kartu gulir">
+        <table>
+          <thead><tr><th>Kode pabrik</th><th>Nama</th><th>Isi</th><th>Kode Accurate</th><th className="angka">Harga</th><th>Diskon</th>
+            <th className="angka">Net</th><th className="angka">Sebelumnya (net)</th><th>Perubahan</th></tr></thead>
+          <tbody>
+            {baris.map((b) => {
+              const net = hargaNet(b.harga, b.diskon);
+              const netLama = b.sebelum ? hargaNet(b.sebelum.harga, b.sebelum.diskon) : null;
+              const persen = netLama ? ((net - netLama) / netLama) * 100 : null;
+              return (
+                <tr key={b.barang_id}>
+                  <td>{b.barang.kode_pabrik}</td><td>{b.barang.nama}</td>
+                  <td>{b.barang.isi_per_coly ?? ""} {b.barang.isi_satuan ?? ""}</td>
+                  <td>{b.barang.kode_accurate}</td>
+                  <td className="angka">{fmtRp(b.harga)}</td><td>{b.diskon}</td>
+                  <td className="angka">{fmtRp(net)}</td>
+                  <td className="angka">{fmtRp(netLama)}</td>
+                  <td>{netLama == null ? <span className="lencana baru">baru</span>
+                    : Math.abs(persen!) < 0.01 ? "" : <span className={`lencana ${persen! > 0 ? "naik" : "turun"}`}>{persen! > 0 ? "+" : ""}{persen!.toFixed(1)}%</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,167 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik, type PO, type PODetail, type POSumber } from "../lib/supabase";
+import { fmtQty, fmtRp, fmtTanggal, hargaNet } from "../lib/util";
+
+type Baris = PODetail & { sumber: POSumber[] };
+
+export default function POEdit() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const [po, setPo] = useState<PO | null>(null);
+  const [pabrik, setPabrik] = useState<Pabrik | null>(null);
+  const [barang, setBarang] = useState<Barang[]>([]);
+  const [harga, setHarga] = useState<Map<number, HargaBerlaku>>(new Map());
+  const [baris, setBaris] = useState<Baris[]>([]);
+  const [cari, setCari] = useState("");
+  const [berubah, setBerubah] = useState(false);
+  const [pesan, setPesan] = useState<{ ok: boolean; teks: string } | null>(null);
+
+  async function muat() {
+    const p = cek(await supabase.from("po").select("*").eq("id", id).single()) as PO;
+    setPo(p);
+    const [pb, b, h, d] = await Promise.all([
+      supabase.from("pabrik").select("*").eq("id", p.pabrik_id).single(),
+      ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").eq("pabrik_id", p.pabrik_id).eq("aktif", true).order("nama").range(a, z)),
+      hargaBerlaku(p.tanggal),
+      supabase.from("po_detail").select("*, po_sumber(*)").eq("po_id", id).order("id"),
+    ]);
+    setPabrik(pb.data);
+    setBarang(b);
+    setHarga(h);
+    setBaris((d.data ?? []).map((x: any) => ({ ...x, qty: Number(x.qty), harga: Number(x.harga), sumber: x.po_sumber })));
+    setBerubah(false);
+  }
+  useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [id]);
+
+  const bMap = useMemo(() => new Map(barang.map((b) => [b.id, b])), [barang]);
+  const bisaUbah = po?.status === "draft";
+
+  const hasilCari = cari.length >= 2
+    ? barang.filter((b) => !baris.some((x) => x.barang_id === b.id) &&
+        `${b.nama} ${b.kode_pabrik ?? ""} ${b.kode_accurate ?? ""}`.toLowerCase().includes(cari.toLowerCase())).slice(0, 10)
+    : [];
+
+  function tambah(b: Barang) {
+    const h = harga.get(b.id);
+    setBaris([...baris, { barang_id: b.id, qty: 1, satuan: "COLY", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null, sumber: [] }]);
+    setCari("");
+    setBerubah(true);
+  }
+  const ubah = (i: number, isi: Partial<Baris>) => { setBaris(baris.map((b, j) => (j === i ? { ...b, ...isi } : b))); setBerubah(true); };
+
+  async function simpan(statusBaru?: PO["status"]) {
+    if (!po) return;
+    setPesan(null);
+    try {
+      if (bisaUbah) {
+        cek(await supabase.from("po").update({ tanggal: po.tanggal, catatan: po.catatan }).eq("id", po.id));
+        // tulis ulang baris: hapus yang lama lalu masukkan lagi beserta sumber SO-nya
+        cek(await supabase.from("po_detail").delete().eq("po_id", po.id));
+        const valid = baris.filter((b) => b.qty > 0);
+        if (valid.length) {
+          const det = cek(await supabase.from("po_detail").insert(valid.map((b) => ({
+            po_id: po.id, barang_id: b.barang_id, qty: b.qty, satuan: b.satuan, harga: b.harga, diskon: b.diskon, harga_pricelist: b.harga_pricelist,
+          }))).select("id, barang_id"));
+          const sumber = det.flatMap((d: any) => valid.find((b) => b.barang_id === d.barang_id)!.sumber
+            .map((s) => ({ po_detail_id: d.id, so_nomor: s.so_nomor, pelanggan: s.pelanggan, qty: s.qty })));
+          if (sumber.length) cek(await supabase.from("po_sumber").insert(sumber));
+        }
+      }
+      if (statusBaru) cek(await supabase.from("po").update({ status: statusBaru, ...(statusBaru === "draft" ? { diekspor_at: null } : {}) }).eq("id", po.id));
+      setPesan({ ok: true, teks: statusBaru === "final" ? "PO difinalkan. Ekspor dari Daftar PO." : "Tersimpan." });
+      muat();
+    } catch (e: any) {
+      setPesan({ ok: false, teks: e.message });
+    }
+  }
+
+  async function hapus() {
+    if (!po || !confirm(`Hapus ${po.nomor}?`)) return;
+    cek(await supabase.from("po").delete().eq("id", po.id));
+    nav("/po");
+  }
+
+  if (!po || !pabrik) return <p>Memuat…</p>;
+  const total = baris.reduce((t, b) => t + hargaNet(b.harga, b.diskon) * b.qty, 0);
+  const tanpaKode = baris.filter((b) => !bMap.get(b.barang_id)?.kode_accurate).length;
+
+  return (
+    <>
+      <div className="kepala">
+        <div>
+          <h1>{po.nomor} <span className={`lencana ${po.status}`}>{po.status}</span></h1>
+          <p>{pabrik.nama} · database {pabrik.database_accurate} · {po.sumber === "otomatis" ? "dibuat dari SO" : "manual"}
+            {po.diekspor_at && ` · diekspor ${fmtTanggal(po.diekspor_at)}`}</p>
+        </div>
+        <Link to="/po"><button className="kedua">Kembali</button></Link>
+      </div>
+
+      {pesan && <div className={pesan.ok ? "sukses" : "galat"} style={{ marginBottom: 12 }}>{pesan.teks}</div>}
+      {tanpaKode > 0 && <div className="peringatan" style={{ marginBottom: 12 }}>{tanpaKode} barang belum punya kode Accurate. Buat kodenya di menu <Link to={`/barang?pabrik=${pabrik.id}&status=belum`}>Barang</Link> sebelum ekspor.</div>}
+
+      <div className="kartu">
+        <div className="grid-form">
+          <label>Tanggal<input type="date" disabled={!bisaUbah} value={po.tanggal} onChange={(e) => { setPo({ ...po, tanggal: e.target.value }); setBerubah(true); }} /></label>
+          <label>Catatan<input disabled={!bisaUbah} value={po.catatan ?? ""} onChange={(e) => { setPo({ ...po, catatan: e.target.value }); setBerubah(true); }} /></label>
+        </div>
+      </div>
+
+      <div className="kartu">
+        {bisaUbah && (
+          <div style={{ position: "relative", marginBottom: 10 }}>
+            <input placeholder="Tambah barang: ketik nama atau kode…" value={cari} onChange={(e) => setCari(e.target.value)} style={{ width: "100%" }} />
+            {hasilCari.length > 0 && (
+              <div className="kartu" style={{ position: "absolute", zIndex: 5, left: 0, right: 0, padding: 0, maxHeight: 300, overflow: "auto" }}>
+                {hasilCari.map((b) => {
+                  const h = harga.get(b.id);
+                  return (
+                    <div key={b.id} onClick={() => tambah(b)} style={{ padding: "8px 12px", cursor: "pointer", borderBottom: "1px solid var(--garis)" }}>
+                      <b>{b.nama}</b> <span className="kecil">{b.kode_accurate ?? "tanpa kode"} · {h ? `${fmtRp(h.harga)} ${h.diskon && `disc ${h.diskon}`}` : "tanpa harga"}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+        <div className="gulir">
+          <table>
+            <thead><tr><th>Kode</th><th>Nama</th><th className="angka">Qty (coly)</th><th className="angka">Harga</th><th>Diskon</th>
+              <th className="angka">Net</th><th className="angka">Subtotal</th><th>SO</th><th></th></tr></thead>
+            <tbody>
+              {baris.map((b, i) => {
+                const br = bMap.get(b.barang_id);
+                const beda = b.harga_pricelist != null && Number(b.harga) !== Number(b.harga_pricelist);
+                const net = hargaNet(b.harga, b.diskon);
+                return (
+                  <tr key={b.barang_id} className={beda ? "beda" : ""}>
+                    <td>{br?.kode_accurate ?? <span className="lencana belum">tanpa kode</span>}</td>
+                    <td>{br?.nama}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}</td>
+                    <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}</td>
+                    <td style={{ width: 120 }}>{bisaUbah ? <input type="number" value={b.harga} onChange={(e) => ubah(i, { harga: Number(e.target.value) })} /> : fmtRp(b.harga)}
+                      {beda && <div className="kecil">pricelist {fmtRp(b.harga_pricelist)}</div>}</td>
+                    <td style={{ width: 90 }}>{bisaUbah ? <input value={b.diskon} onChange={(e) => ubah(i, { diskon: e.target.value })} /> : b.diskon}</td>
+                    <td className="angka">{fmtRp(net)}</td>
+                    <td className="angka">{fmtRp(net * b.qty)}</td>
+                    <td className="kecil">{b.sumber.map((s) => `${s.so_nomor}${s.pelanggan ? ` (${s.pelanggan})` : ""}: ${fmtQty(s.qty)}`).join("; ")}</td>
+                    <td>{bisaUbah && <button className="tautan" onClick={() => { setBaris(baris.filter((_, j) => j !== i)); setBerubah(true); }}>Hapus</button>}</td>
+                  </tr>
+                );
+              })}
+              {baris.length === 0 && <tr><td colSpan={9} className="kecil">Belum ada barang.</td></tr>}
+            </tbody>
+            <tfoot><tr><td colSpan={6} className="angka"><b>Total{pabrik.ppn ? " (sebelum PPN)" : ""}</b></td><td className="angka"><b>{fmtRp(total)}</b></td><td colSpan={2}></td></tr></tfoot>
+          </table>
+        </div>
+      </div>
+
+      <div className="kartu baris">
+        {bisaUbah && <button className="kedua" disabled={!berubah} onClick={() => simpan()}>Simpan</button>}
+        {bisaUbah && <button disabled={!baris.length} onClick={() => simpan("final")}>Simpan & finalkan</button>}
+        {po.status !== "draft" && <button className="kedua" onClick={() => simpan("draft")}>Kembalikan ke draft</button>}
+        {bisaUbah && <button className="bahaya" onClick={hapus}>Hapus PO</button>}
+      </div>
+    </>
+  );
+}

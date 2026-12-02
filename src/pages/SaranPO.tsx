@@ -1,0 +1,225 @@
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { ambilSemua, cek, DATABASES, hargaBerlaku, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
+import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
+import { fmtQty, fmtRp, fmtTanggal, hargaNet, hariIni } from "../lib/util";
+
+interface Upload { id: number; created_at: string; jenis: string }
+interface Baris extends SaranBarang { barang: Barang | null; pilih: boolean; qty: number }
+
+export default function SaranPO() {
+  const nav = useNavigate();
+  const [db, setDb] = useState<DB>("pelangi");
+  const [upload, setUpload] = useState<Record<string, Upload | undefined>>({});
+  const [pabrik, setPabrik] = useState<Pabrik[]>([]);
+  const [baris, setBaris] = useState<Baris[]>([]);
+  const [harga, setHarga] = useState<Map<number, HargaBerlaku>>(new Map());
+  const [buka, setBuka] = useState<Set<string>>(new Set());
+  const [memuat, setMemuat] = useState(false);
+  const [proses, setProses] = useState(false);
+  const [galat, setGalat] = useState("");
+
+  useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db]);
+
+  async function muat() {
+    setMemuat(true);
+    setGalat("");
+    try {
+      const up = cek(await supabase.from("accurate_terkini").select("id, created_at, jenis").eq("database_accurate", db)) as Upload[];
+      const u = Object.fromEntries(up.map((x) => [x.jenis, x]));
+      setUpload(u);
+      const pb = cek(await supabase.from("pabrik").select("*").eq("database_accurate", db).order("nama")) as Pabrik[];
+      setPabrik(pb);
+      if (!u.so) { setBaris([]); setMemuat(false); return; }
+
+      const idPabrik = pb.map((p) => p.id);
+      const [so, poAccRows, barang, poLokal, h] = await Promise.all([
+        ambilSemua<BarisSO>((a, z) => supabase.from("accurate_baris").select("nomor, tanggal, pihak, kode_barang, nama_barang, qty").eq("upload_id", u.so.id).range(a, z)),
+        u.po ? ambilSemua<{ kode_barang: string; qty: number }>((a, z) => supabase.from("accurate_baris").select("kode_barang, qty").eq("upload_id", u.po.id).range(a, z)) : Promise.resolve([]),
+        idPabrik.length ? ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").in("pabrik_id", idPabrik).range(a, z)) : Promise.resolve([]),
+        // PO lokal yang belum tercermin di laporan PO Accurate terakhir
+        idPabrik.length ? ambilSemua<any>((a, z) => supabase.from("po")
+          .select("id, status, diekspor_at, po_detail(qty, barang(kode_accurate), po_sumber(so_nomor, qty))")
+          .in("pabrik_id", idPabrik).range(a, z)) : Promise.resolve([]),
+        hargaBerlaku(),
+      ]);
+      setHarga(h);
+
+      const poAcc = new Map<string, number>();
+      for (const r of poAccRows) poAcc.set(r.kode_barang, (poAcc.get(r.kode_barang) ?? 0) + (r.qty ?? 0));
+
+      const batas = u.po?.created_at ?? "";
+      const lokal = new Map<string, Map<string, number>>();
+      for (const po of poLokal) {
+        const berjalan = po.status !== "diekspor" || !batas || (po.diekspor_at ?? "") > batas;
+        if (!berjalan) continue;
+        for (const d of po.po_detail) {
+          const kode = d.barang?.kode_accurate;
+          if (!kode) continue;
+          if (!lokal.has(kode)) lokal.set(kode, new Map());
+          const m = lokal.get(kode)!;
+          let tanpaSO = d.qty;
+          for (const s of d.po_sumber) { m.set(s.so_nomor, (m.get(s.so_nomor) ?? 0) + s.qty); tanpaSO -= s.qty; }
+          if (tanpaSO > 0) m.set("", (m.get("") ?? 0) + tanpaSO);
+        }
+      }
+
+      const perKode = new Map(barang.filter((b) => b.kode_accurate).map((b) => [b.kode_accurate!, b]));
+      const saran = hitungSaran(so.map((s) => ({ ...s, nomor: s.nomor ?? "", qty: Number(s.qty) })), poAcc, lokal);
+      setBaris(saran.filter((s) => s.kurang > 0).map((s) => ({ ...s, barang: perKode.get(s.kode) ?? null, pilih: perKode.has(s.kode), qty: s.kurang })));
+    } catch (e: any) {
+      setGalat(e.message);
+    }
+    setMemuat(false);
+  }
+
+  const perPabrik = useMemo(() => {
+    const m = new Map<number, Baris[]>();
+    for (const b of baris) if (b.barang) {
+      if (!m.has(b.barang.pabrik_id)) m.set(b.barang.pabrik_id, []);
+      m.get(b.barang.pabrik_id)!.push(b);
+    }
+    return m;
+  }, [baris]);
+  const tidakDikenal = baris.filter((b) => !b.barang);
+
+  const ubah = (kode: string, isi: Partial<Baris>) => setBaris(baris.map((b) => (b.kode === kode ? { ...b, ...isi } : b)));
+
+  async function buatDraft() {
+    setProses(true);
+    setGalat("");
+    try {
+      const tanggal = hariIni();
+      let jumlah = 0;
+      for (const [pabrikId, daftar] of perPabrik) {
+        const dipilih = daftar.filter((b) => b.pilih && b.qty > 0);
+        if (!dipilih.length) continue;
+        const { data: nomor } = await supabase.rpc("nomor_po_berikutnya", { p_tanggal: tanggal });
+        const po = cek(await supabase.from("po").insert({ pabrik_id: pabrikId, nomor, tanggal, sumber: "otomatis", status: "draft" }).select().single());
+        const det = cek(await supabase.from("po_detail").insert(dipilih.map((b) => {
+          const h = harga.get(b.barang!.id);
+          return { po_id: po.id, barang_id: b.barang!.id, qty: b.qty, satuan: "COLY", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null };
+        })).select("id, barang_id"));
+        const sumber = [];
+        for (const d of det) {
+          const b = dipilih.find((x) => x.barang!.id === d.barang_id)!;
+          let q = b.qty;
+          for (const s of b.so) {
+            if (q <= 0) break;
+            const pakai = Math.min(q, s.qty_kurang);
+            sumber.push({ po_detail_id: d.id, so_nomor: s.so_nomor, pelanggan: s.pelanggan, qty: pakai });
+            q -= pakai;
+          }
+        }
+        if (sumber.length) cek(await supabase.from("po_sumber").insert(sumber));
+        jumlah++;
+      }
+      nav(`/po?status=draft&dibuat=${jumlah}`);
+    } catch (e: any) {
+      setGalat(e.message);
+    }
+    setProses(false);
+  }
+
+  const umurSO = upload.so ? (Date.now() - new Date(upload.so.created_at).getTime()) / 3600000 : null;
+  const jumlahDipilih = baris.filter((b) => b.barang && b.pilih && b.qty > 0).length;
+
+  return (
+    <>
+      <div className="kepala">
+        <div><h1>Saran PO</h1><p>Qty PO = SO belum terpenuhi − PO yang masih berjalan. Satu draft PO per pabrik, menggabungkan semua SO.</p></div>
+        <div className="baris">
+          <select value={db} onChange={(e) => setDb(e.target.value as DB)}>{DATABASES.map((d) => <option key={d}>{d}</option>)}</select>
+          <button className="kedua" onClick={muat}>Hitung ulang</button>
+        </div>
+      </div>
+
+      <div className="kartu kecil">
+        SO: {upload.so ? `diupload ${fmtTanggal(upload.so.created_at)} ${new Date(upload.so.created_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}` : "belum ada"} ·
+        PO Accurate: {upload.po ? `diupload ${fmtTanggal(upload.po.created_at)}` : "belum ada"} ·{" "}
+        <Link to="/accurate">Upload data terbaru</Link>
+        {umurSO != null && umurSO > 24 && <div className="peringatan" style={{ marginTop: 8 }}>Data SO sudah lebih dari sehari. Upload ulang supaya saran sesuai kondisi terbaru.</div>}
+        {!upload.po && upload.so && <div className="peringatan" style={{ marginTop: 8 }}>Data PO Accurate belum diupload, jadi PO yang masih berjalan di Accurate belum ikut dikurangi.</div>}
+      </div>
+
+      {galat && <div className="galat" style={{ marginBottom: 12 }}>{galat}</div>}
+      {memuat && <div className="kartu">Menghitung…</div>}
+      {!memuat && !upload.so && <div className="kartu">Belum ada data SO untuk database {db}. <Link to="/accurate">Upload SO dari Accurate</Link>.</div>}
+      {!memuat && upload.so && baris.length === 0 && <div className="sukses">Semua SO sudah tertutup PO. Tidak ada yang perlu dipesan.</div>}
+
+      {tidakDikenal.length > 0 && (
+        <div className="kartu">
+          <h3>Barang SO yang belum dikenali ({tidakDikenal.length})</h3>
+          <p className="kecil">Kode ini ada di SO tetapi belum dipasangkan ke barang pabrik mana pun. Pasangkan kode Accurate-nya di menu <Link to="/barang?status=belum">Barang</Link>, lalu hitung ulang.</p>
+          <table>
+            <thead><tr><th>Kode</th><th>Nama di Accurate</th><th className="angka">Kurang (coly)</th><th>SO</th></tr></thead>
+            <tbody>{tidakDikenal.map((b) => (
+              <tr key={b.kode}><td>{b.kode}</td><td>{b.nama_accurate}</td><td className="angka">{fmtQty(b.kurang)}</td><td className="kecil">{b.so.map((s) => s.so_nomor).join(", ")}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+
+      {[...perPabrik.entries()].map(([pid, daftar]) => {
+        const p = pabrik.find((x) => x.id === pid)!;
+        const total = daftar.filter((b) => b.pilih).reduce((t, b) => {
+          const h = harga.get(b.barang!.id);
+          return t + (h ? hargaNet(h.harga, h.diskon) * b.qty : 0);
+        }, 0);
+        return (
+          <div className="kartu gulir" key={pid}>
+            <div className="baris" style={{ justifyContent: "space-between" }}>
+              <h3>{p.nama} <span className="kecil">({daftar.length} barang)</span></h3>
+              <b>Total {fmtRp(total)}</b>
+            </div>
+            <table>
+              <thead><tr><th></th><th>Kode</th><th>Nama</th><th className="angka">SO</th><th className="angka">PO jalan</th>
+                <th className="angka">Kurang</th><th className="angka">Qty PO</th><th className="angka">Harga net</th><th className="angka">Subtotal</th><th>SO / pelanggan</th></tr></thead>
+              <tbody>
+                {daftar.map((b) => {
+                  const h = harga.get(b.barang!.id);
+                  const net = h ? hargaNet(h.harga, h.diskon) : null;
+                  return (
+                    <Fragment key={b.kode}>
+                      <tr>
+                        <td><input type="checkbox" checked={b.pilih} onChange={(e) => ubah(b.kode, { pilih: e.target.checked })} /></td>
+                        <td>{b.kode}</td>
+                        <td>{b.barang!.nama}</td>
+                        <td className="angka">{fmtQty(b.total_so)}</td>
+                        <td className="angka">{fmtQty(b.po_accurate + b.po_lokal)}</td>
+                        <td className="angka">{fmtQty(b.kurang)}</td>
+                        <td style={{ width: 80 }}><input type="number" min={0} value={b.qty} onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} /></td>
+                        <td className="angka">{net == null ? <span className="lencana belum">tanpa harga</span> : fmtRp(net)}</td>
+                        <td className="angka">{net == null ? "-" : fmtRp(net * b.qty)}</td>
+                        <td className="kecil">
+                          <button className="tautan kecil" onClick={() => { const s = new Set(buka); if (s.has(b.kode)) s.delete(b.kode); else s.add(b.kode); setBuka(s); }}>
+                            {b.so.length} SO {buka.has(b.kode) ? "▲" : "▼"}
+                          </button>
+                        </td>
+                      </tr>
+                      {buka.has(b.kode) && b.so.map((s) => (
+                        <tr key={b.kode + s.so_nomor} className="kecil">
+                          <td></td><td colSpan={2}>{s.so_nomor} · {fmtTanggal(s.tanggal)}</td><td colSpan={3}>{s.pelanggan}</td>
+                          <td className="angka">{fmtQty(s.qty_kurang)}</td><td colSpan={3}></td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+
+      {perPabrik.size > 0 && (
+        <div className="kartu baris">
+          <button disabled={proses || jumlahDipilih === 0} onClick={buatDraft}>
+            {proses ? "Membuat…" : `Buat draft PO (${[...perPabrik.values()].filter((d) => d.some((b) => b.pilih && b.qty > 0)).length} pabrik, ${jumlahDipilih} barang)`}
+          </button>
+          <span className="kecil">Draft bisa diubah dulu sebelum difinalkan dan diekspor ke Accurate.</span>
+        </div>
+      )}
+    </>
+  );
+}

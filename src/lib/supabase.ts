@@ -1,0 +1,110 @@
+import { createClient } from "@supabase/supabase-js";
+
+export const supabase = createClient(
+  import.meta.env.VITE_SUPABASE_URL as string,
+  import.meta.env.VITE_SUPABASE_KEY as string,
+);
+
+export type DB = "pelangi" | "persada";
+export const DATABASES: DB[] = ["pelangi", "persada"];
+
+export interface Pabrik {
+  id: number;
+  nama: string;
+  database_accurate: DB;
+  prefix_kode: string;
+  kode_pemasok: string | null;
+  termin: string | null;
+  ppn: boolean;
+  catatan: string | null;
+}
+
+export interface Barang {
+  id: number;
+  pabrik_id: number;
+  kode_pabrik: string | null;
+  nama: string;
+  satuan: string;
+  isi_per_coly: number | null;
+  isi_satuan: string | null;
+  kode_accurate: string | null;
+  status_accurate: "belum" | "baru" | "ada";
+  aktif: boolean;
+}
+
+export interface Pricelist {
+  id: number;
+  pabrik_id: number;
+  nama: string;
+  berlaku_dari: string;
+  sumber: string;
+  file_path: string | null;
+  catatan: string | null;
+  created_at: string;
+}
+
+export interface HargaBerlaku {
+  barang_id: number;
+  harga: number;
+  diskon: string;
+  pricelist_id: number;
+  berlaku_dari: string;
+}
+
+export interface PO {
+  id: number;
+  pabrik_id: number;
+  nomor: string;
+  tanggal: string;
+  status: "draft" | "final" | "diekspor";
+  sumber: "manual" | "otomatis";
+  catatan: string | null;
+  diekspor_at: string | null;
+  created_at: string;
+}
+
+export interface PODetail {
+  id?: number;
+  po_id?: number;
+  barang_id: number;
+  qty: number;
+  satuan: string;
+  harga: number;
+  diskon: string;
+  harga_pricelist: number | null;
+}
+
+export interface POSumber {
+  id?: number;
+  po_detail_id?: number;
+  so_nomor: string;
+  pelanggan: string | null;
+  qty: number;
+}
+
+/** Throws on Supabase error so callers can use try/catch. */
+export function cek<T>(res: { data: T; error: { message: string } | null }): NonNullable<T> {
+  if (res.error) throw new Error(res.error.message);
+  return res.data as NonNullable<T>;
+}
+
+/** Fetch every row of a query in pages of 1000 (PostgREST default limit). */
+export async function ambilSemua<T>(
+  buat: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const hasil: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const res = await buat(from, from + 999);
+    if (res.error) throw new Error(res.error.message);
+    const data = res.data ?? [];
+    hasil.push(...data);
+    if (data.length < 1000) return hasil;
+  }
+}
+
+export async function hargaBerlaku(tanggal?: string): Promise<Map<number, HargaBerlaku>> {
+  const rows = await ambilSemua<HargaBerlaku>((a, b) =>
+    supabase.rpc("harga_berlaku", tanggal ? { p_tanggal: tanggal } : {}).range(a, b),
+  );
+  return new Map(rows.map((r) => [r.barang_id, r]));
+}

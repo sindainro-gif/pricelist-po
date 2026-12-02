@@ -1,0 +1,271 @@
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import PemetaanKolom from "../components/PemetaanKolom";
+import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
+import { bacaSheet, fmtRp, hargaNet, hariIni, keAngka, keBase64, normalDiskon, normalNama, potong } from "../lib/util";
+
+interface Item {
+  kode_pabrik: string;
+  nama: string;
+  isi_per_coly: number | null;
+  isi_satuan: string;
+  harga: number;
+  diskon: string;
+  catatan?: string;
+}
+
+const FIELDS = [
+  { key: "kode_pabrik", label: "Kode barang pabrik", tebak: ["kode", "code", "art"] },
+  { key: "nama", label: "Nama barang", wajib: true, tebak: ["nama", "name", "barang", "item", "description", "uraian"] },
+  { key: "isi_per_coly", label: "Isi per coly", tebak: ["isi", "qty/", "pcs/", "per dus", "per coly", "packing"] },
+  { key: "isi_satuan", label: "Satuan isi (pcs/lusin)", tebak: ["satuan", "unit"] },
+  { key: "harga", label: "Harga per coly", wajib: true, tebak: ["harga", "price", "hrg"] },
+  { key: "diskon", label: "Diskon", tebak: ["disc", "diskon", "potongan"] },
+];
+
+type Langkah = "pilih" | "petakan" | "baca" | "tinjau";
+
+export default function ImporPricelist() {
+  const nav = useNavigate();
+  const [pabrik, setPabrik] = useState<Pabrik[]>([]);
+  const [pabrikId, setPabrikId] = useState("");
+  const [nama, setNama] = useState("");
+  const [berlaku, setBerlaku] = useState(hariIni());
+  const [file, setFile] = useState<File | null>(null);
+  const [rows, setRows] = useState<unknown[][]>([]);
+  const [items, setItems] = useState<Item[]>([]);
+  const [diskonSemua, setDiskonSemua] = useState("");
+  const [langkah, setLangkah] = useState<Langkah>("pilih");
+  const [catatanAI, setCatatanAI] = useState("");
+  const [galat, setGalat] = useState("");
+  const [proses, setProses] = useState(false);
+  const [barang, setBarang] = useState<Barang[]>([]);
+  const [hargaLama, setHargaLama] = useState<Map<number, HargaBerlaku>>(new Map());
+
+  useEffect(() => { supabase.from("pabrik").select("*").order("nama").then(({ data }) => setPabrik(data ?? [])); }, []);
+
+  const pb = pabrik.find((p) => p.id === Number(pabrikId));
+  const jenis = file ? (file.type === "application/pdf" ? "pdf" : file.type.startsWith("image/") ? "foto" : "excel") : null;
+
+  async function mulai() {
+    if (!pb || !file) return;
+    setGalat("");
+    if (!nama) setNama(`${pb.nama} ${berlaku}`);
+    const [b, h] = await Promise.all([
+      ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").eq("pabrik_id", pb.id).range(a, z)),
+      // harga yang berlaku sehari sebelum pricelist ini, untuk perbandingan
+      hargaBerlaku(new Date(new Date(berlaku).getTime() - 86400000).toISOString().slice(0, 10)),
+    ]);
+    setBarang(b);
+    setHargaLama(h);
+
+    if (jenis === "excel") {
+      try {
+        setRows(await bacaSheet(file));
+        setLangkah("petakan");
+      } catch (e: any) { setGalat(`File tidak bisa dibaca: ${e.message}`); }
+      return;
+    }
+
+    setLangkah("baca");
+    setProses(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("baca-pricelist", {
+        body: { file_base64: await keBase64(file), media_type: file.type, pabrik: pb.nama },
+      });
+      if (error) {
+        let pesan = error.message;
+        try { pesan = (await (error as any).context.json()).error ?? pesan; } catch { /* biarkan */ }
+        throw new Error(pesan);
+      }
+      if (data.berlaku_dari) setBerlaku(data.berlaku_dari);
+      setCatatanAI(data.catatan ?? "");
+      setItems((data.baris as any[]).map((r) => {
+        const isi = r.isi_per_coly ?? null;
+        const perIsi = r.harga_per === "isi" && isi;
+        return {
+          kode_pabrik: r.kode_pabrik ?? "",
+          nama: r.nama,
+          isi_per_coly: isi,
+          isi_satuan: r.isi_satuan ?? "",
+          harga: perIsi ? r.harga * isi : r.harga,
+          diskon: normalDiskon(r.diskon),
+          catatan: perIsi ? `harga per ${r.isi_satuan || "isi"} ${fmtRp(r.harga)} × ${isi}` : r.harga_per === "isi" ? "harga per isi, isi per coly tidak diketahui" : undefined,
+        };
+      }));
+      setLangkah("tinjau");
+    } catch (e: any) {
+      setGalat(`Gagal membaca file: ${e.message}`);
+      setLangkah("pilih");
+    }
+    setProses(false);
+  }
+
+  function dariExcel(hasil: Record<string, unknown>[]) {
+    setItems(hasil
+      .map((r) => ({
+        kode_pabrik: String(r.kode_pabrik ?? "").trim(),
+        nama: String(r.nama ?? "").trim(),
+        isi_per_coly: keAngka(r.isi_per_coly),
+        isi_satuan: String(r.isi_satuan ?? "").trim(),
+        harga: keAngka(r.harga) ?? NaN,
+        diskon: normalDiskon(r.diskon),
+      }))
+      .filter((r) => r.nama && !isNaN(r.harga)));
+    setLangkah("tinjau");
+  }
+
+  // cocokkan dengan barang yang sudah ada: kode pabrik dulu, lalu nama
+  const cocok = useMemo(() => {
+    const perKode = new Map(barang.filter((b) => b.kode_pabrik).map((b) => [b.kode_pabrik!.toLowerCase(), b]));
+    const perNama = new Map(barang.map((b) => [normalNama(b.nama), b]));
+    return items.map((i) => (i.kode_pabrik && perKode.get(i.kode_pabrik.toLowerCase())) || perNama.get(normalNama(i.nama)) || null);
+  }, [items, barang]);
+
+  const ringkasan = useMemo(() => {
+    const r = { baru: 0, naik: 0, turun: 0, sama: 0, hilang: 0 };
+    const dipakai = new Set<number>();
+    items.forEach((it, i) => {
+      const b = cocok[i];
+      if (!b) { r.baru++; return; }
+      dipakai.add(b.id);
+      const lama = hargaLama.get(b.id);
+      if (!lama) { r.baru++; return; }
+      const d = hargaNet(it.harga, it.diskon || diskonSemua) - hargaNet(lama.harga, lama.diskon);
+      if (Math.abs(d) < 0.5) r.sama++; else if (d > 0) r.naik++; else r.turun++;
+    });
+    r.hilang = barang.filter((b) => hargaLama.has(b.id) && !dipakai.has(b.id)).length;
+    return r;
+  }, [items, cocok, hargaLama, barang, diskonSemua]);
+
+  const ubah = (i: number, k: keyof Item, v: unknown) => setItems(items.map((it, j) => (j === i ? { ...it, [k]: v } : it)));
+
+  async function simpan() {
+    if (!pb || !file) return;
+    setProses(true);
+    setGalat("");
+    try {
+      const path = `${pb.id}/${Date.now()}-${file.name.replace(/[^\w.-]/g, "_")}`;
+      const up = await supabase.storage.from("pricelist").upload(path, file);
+      if (up.error) throw up.error;
+
+      const pl = cek(await supabase.from("pricelist").insert({
+        pabrik_id: pb.id, nama: nama || `${pb.nama} ${berlaku}`, berlaku_dari: berlaku,
+        sumber: jenis, file_path: path, catatan: catatanAI || null,
+      }).select().single());
+
+      // barang baru
+      const baru = items.map((it, i) => ({ it, i })).filter(({ i }) => !cocok[i]);
+      const idBarang: (number | null)[] = cocok.map((b) => b?.id ?? null);
+      for (const kelompok of potong(baru, 500)) {
+        const ins = cek(await supabase.from("barang").insert(kelompok.map(({ it }) => ({
+          pabrik_id: pb.id, kode_pabrik: it.kode_pabrik || null, nama: it.nama,
+          isi_per_coly: it.isi_per_coly, isi_satuan: it.isi_satuan || null,
+        }))).select("id"));
+        kelompok.forEach(({ i }, k) => { idBarang[i] = ins[k].id; });
+      }
+      // perbarui isi per coly barang lama kalau berubah
+      for (const [i, b] of cocok.entries()) {
+        const it = items[i];
+        if (b && it.isi_per_coly != null && it.isi_per_coly !== b.isi_per_coly) {
+          await supabase.from("barang").update({ isi_per_coly: it.isi_per_coly, isi_satuan: it.isi_satuan || b.isi_satuan }).eq("id", b.id);
+        }
+      }
+      // harga (barang yang muncul dua kali: pakai yang terakhir)
+      const hargaRows = new Map<number, { pricelist_id: number; barang_id: number; harga: number; diskon: string }>();
+      items.forEach((it, i) => hargaRows.set(idBarang[i]!, {
+        pricelist_id: pl.id, barang_id: idBarang[i]!, harga: it.harga, diskon: it.diskon || normalDiskon(diskonSemua),
+      }));
+      for (const kelompok of potong([...hargaRows.values()], 500)) cek(await supabase.from("harga").insert(kelompok));
+
+      nav(`/pricelist/${pl.id}`);
+    } catch (e: any) {
+      setGalat(e.message);
+    }
+    setProses(false);
+  }
+
+  return (
+    <>
+      <div className="kepala"><div><h1>Impor pricelist</h1><p>Excel, CSV, PDF, atau foto. PDF dan foto dibaca otomatis oleh AI, lalu Anda cek sebelum disimpan.</p></div></div>
+      {galat && <div className="galat" style={{ marginBottom: 12 }}>{galat}</div>}
+
+      <div className="kartu">
+        <div className="grid-form">
+          <label>Pabrik *
+            <select value={pabrikId} disabled={langkah !== "pilih"} onChange={(e) => setPabrikId(e.target.value)}>
+              <option value="">Pilih pabrik</option>
+              {pabrik.map((p) => <option key={p.id} value={p.id}>{p.nama}</option>)}
+            </select>
+          </label>
+          <label>Berlaku dari *<input type="date" value={berlaku} onChange={(e) => setBerlaku(e.target.value)} /></label>
+          <label>Nama pricelist<input value={nama} onChange={(e) => setNama(e.target.value)} placeholder={pb ? `${pb.nama} ${berlaku}` : ""} /></label>
+          <label>File *
+            <input type="file" disabled={langkah !== "pilih"} accept=".xlsx,.xls,.csv,.pdf,image/*"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </label>
+        </div>
+        {langkah === "pilih" && <button disabled={!pb || !file || proses} onClick={mulai}>{jenis === "excel" ? "Baca file" : "Baca dengan AI"}</button>}
+        {langkah !== "pilih" && <button className="kedua" onClick={() => { setLangkah("pilih"); setItems([]); }}>Ulangi</button>}
+      </div>
+
+      {langkah === "baca" && <div className="kartu">Membaca {jenis} dengan AI… biasanya 20–90 detik tergantung jumlah halaman.</div>}
+
+      {langkah === "petakan" && <PemetaanKolom rows={rows} fields={FIELDS} simpanKey={`peta-pricelist-${pabrikId}`} onSiap={dariExcel} />}
+
+      {langkah === "tinjau" && (
+        <>
+          <div className="statistik">
+            <div className="kartu"><div className="kecil">Barang di file</div><div className="angka">{items.length}</div></div>
+            <div className="kartu"><div className="kecil">Barang baru</div><div className="angka">{ringkasan.baru}</div></div>
+            <div className="kartu"><div className="kecil">Harga naik</div><div className="angka" style={{ color: "var(--merah)" }}>{ringkasan.naik}</div></div>
+            <div className="kartu"><div className="kecil">Harga turun</div><div className="angka" style={{ color: "var(--hijau)" }}>{ringkasan.turun}</div></div>
+            <div className="kartu"><div className="kecil">Tidak ada di pricelist ini</div><div className="angka">{ringkasan.hilang}</div></div>
+          </div>
+          {catatanAI && <div className="peringatan" style={{ marginBottom: 12 }}>Catatan AI: {catatanAI}</div>}
+          <div className="kartu">
+            <div className="baris" style={{ marginBottom: 10 }}>
+              <label className="baris">Diskon untuk baris yang kosong <input value={diskonSemua} onChange={(e) => setDiskonSemua(e.target.value)} placeholder="10+5" style={{ width: 100 }} /></label>
+              <span className="kecil">Baris kuning = harga berubah. Cek ulang angka hasil AI sebelum menyimpan.</span>
+            </div>
+            <div className="gulir">
+              <table>
+                <thead><tr><th>Kode pabrik</th><th>Nama</th><th>Isi/coly</th><th>Satuan isi</th><th className="angka">Harga/coly</th><th>Diskon</th>
+                  <th className="angka">Net</th><th className="angka">Net lama</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  {items.map((it, i) => {
+                    const b = cocok[i];
+                    const lama = b ? hargaLama.get(b.id) : undefined;
+                    const net = hargaNet(it.harga, it.diskon || diskonSemua);
+                    const netLama = lama ? hargaNet(lama.harga, lama.diskon) : null;
+                    const beda = netLama != null && Math.abs(net - netLama) >= 0.5;
+                    return (
+                      <tr key={i} className={beda ? "beda" : ""}>
+                        <td><input value={it.kode_pabrik} onChange={(e) => ubah(i, "kode_pabrik", e.target.value)} style={{ width: 90 }} /></td>
+                        <td><input value={it.nama} onChange={(e) => ubah(i, "nama", e.target.value)} style={{ minWidth: 220 }} />
+                          {it.catatan && <div className="kecil">{it.catatan}</div>}</td>
+                        <td><input type="number" value={it.isi_per_coly ?? ""} style={{ width: 70 }}
+                          onChange={(e) => ubah(i, "isi_per_coly", e.target.value === "" ? null : Number(e.target.value))} /></td>
+                        <td><input value={it.isi_satuan} onChange={(e) => ubah(i, "isi_satuan", e.target.value)} style={{ width: 70 }} /></td>
+                        <td><input type="number" value={it.harga} onChange={(e) => ubah(i, "harga", Number(e.target.value))} style={{ width: 110 }} /></td>
+                        <td><input value={it.diskon} onChange={(e) => ubah(i, "diskon", e.target.value)} placeholder={diskonSemua} style={{ width: 80 }} /></td>
+                        <td className="angka">{fmtRp(net)}</td>
+                        <td className="angka">{fmtRp(netLama)}</td>
+                        <td>{!b ? <span className="lencana baru">baru</span> : b.kode_accurate ? <span className="kecil">{b.kode_accurate}</span> : <span className="lencana belum">tanpa kode</span>}</td>
+                        <td><button className="tautan" onClick={() => setItems(items.filter((_, j) => j !== i))}>Hapus</button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="baris" style={{ marginTop: 12 }}>
+              <button disabled={proses || items.length === 0} onClick={simpan}>{proses ? "Menyimpan…" : `Simpan pricelist (${items.length} barang)`}</button>
+              <button className="kedua" onClick={() => setItems([...items, { kode_pabrik: "", nama: "", isi_per_coly: null, isi_satuan: "", harga: 0, diskon: "" }])}>Tambah baris</button>
+            </div>
+          </div>
+        </>
+      )}
+    </>
+  );
+}

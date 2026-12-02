@@ -1,0 +1,106 @@
+// Membaca pricelist pabrik (PDF atau foto) dengan Claude dan mengembalikan baris barang.
+// Secret yang dibutuhkan: ANTHROPIC_API_KEY (supabase secrets set ANTHROPIC_API_KEY=...)
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import Anthropic from "npm:@anthropic-ai/sdk@1.9.0";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const SKEMA = {
+  type: "object",
+  properties: {
+    berlaku_dari: {
+      type: ["string", "null"],
+      description: "Tanggal berlaku pricelist (YYYY-MM-DD) kalau tertulis, selain itu null",
+    },
+    baris: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          kode_pabrik: { type: ["string", "null"], description: "Kode/artikel barang dari pabrik, null kalau tidak ada" },
+          nama: { type: "string", description: "Nama barang persis seperti tertulis" },
+          isi_per_coly: { type: ["number", "null"], description: "Jumlah isi per coly/dus/karton sebagai angka" },
+          isi_satuan: { type: ["string", "null"], description: "Satuan isi, misal pcs, lusin, set" },
+          harga: { type: "number", description: "Harga per coly dalam rupiah, angka saja tanpa titik ribuan" },
+          harga_per: { type: "string", enum: ["coly", "isi"], description: "Harga tertulis per coly atau per isi (pcs/lusin)" },
+          diskon: { type: "string", description: "Diskon bertingkat seperti '10+5+2', string kosong kalau tidak ada" },
+        },
+        required: ["kode_pabrik", "nama", "isi_per_coly", "isi_satuan", "harga", "harga_per", "diskon"],
+        additionalProperties: false,
+      },
+    },
+    catatan: { type: "string", description: "Hal yang meragukan atau tidak terbaca, string kosong kalau tidak ada" },
+  },
+  required: ["berlaku_dari", "baris", "catatan"],
+  additionalProperties: false,
+};
+
+const PROMPT = `Ini adalah pricelist dari pabrik {PABRIK}. Ambil semua barang di dalamnya.
+
+Aturan:
+- Satu baris per barang. Jangan lewatkan barang, jangan menebak barang yang tidak ada.
+- Harga dalam rupiah sebagai angka (contoh "Rp 1.250.000" menjadi 1250000).
+- Kalau diskon berlaku untuk seluruh pricelist (misal tertulis di atas/bawah tabel), isikan ke setiap baris.
+- Diskon bertingkat ditulis dengan tanda +, contoh "10+5+2".
+- Kalau ada angka yang tidak terbaca jelas, tetap isi tebakan terbaik dan sebutkan di catatan.`;
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+
+  try {
+    const { file_base64, media_type, pabrik } = await req.json();
+    if (!file_base64 || !media_type) {
+      return json({ error: "file_base64 dan media_type wajib diisi" }, 400);
+    }
+
+    const isPdf = media_type === "application/pdf";
+    const isImage = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(media_type);
+    if (!isPdf && !isImage) return json({ error: `Format ${media_type} belum didukung` }, 400);
+
+    if (!Deno.env.get("ANTHROPIC_API_KEY")) {
+      return json({ error: "API key Anthropic belum diisi. Tambahkan secret ANTHROPIC_API_KEY di Supabase (Edge Functions > Secrets)." }, 500);
+    }
+    const client = new Anthropic(); // membaca ANTHROPIC_API_KEY dari secret
+    const fileBlock = isPdf
+      ? { type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data: file_base64 } }
+      : { type: "image" as const, source: { type: "base64" as const, media_type, data: file_base64 } };
+
+    const stream = client.beta.messages.stream({
+      model: "claude-opus-5-5",
+      max_tokens: 64000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: {
+        effort: "low",
+        format: { type: "json_schema", schema: SKEMA },
+      },
+      messages: [{
+        role: "user",
+        content: [fileBlock, { type: "text", text: PROMPT.replace("{PABRIK}", pabrik || "ini") }],
+      }],
+    } as any);
+    const msg = await stream.finalMessage();
+
+    if (msg.stop_reason === "refusal") return json({ error: "Dokumen tidak bisa diproses oleh AI" }, 422);
+    if (msg.stop_reason === "max_tokens") {
+      return json({ error: "Pricelist terlalu panjang untuk sekali baca. Pecah file menjadi beberapa bagian." }, 422);
+    }
+    const text = msg.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+    return json(JSON.parse(text));
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) {
+      return json({ error: "API key Anthropic belum diisi atau salah (secret ANTHROPIC_API_KEY)" }, 500);
+    }
+    if (err instanceof Anthropic.RateLimitError) return json({ error: "Batas pemakaian AI tercapai, coba lagi sebentar" }, 429);
+    if (err instanceof Anthropic.APIError) return json({ error: `AI error ${err.status}: ${err.message}` }, 502);
+    return json({ error: String(err) }, 500);
+  }
+});
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+}
