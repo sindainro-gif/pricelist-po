@@ -12,6 +12,8 @@ interface Item {
   harga: number;
   diskon: string;
   catatan?: string;
+  /** undefined = cocokkan otomatis, null = barang baru, angka = id barang yang dipilih manual */
+  pasangan?: number | null;
 }
 
 const FIELDS = [
@@ -115,12 +117,25 @@ export default function ImporPricelist() {
     setLangkah("tinjau");
   }
 
-  // cocokkan dengan barang yang sudah ada: kode pabrik dulu, lalu nama
+  // cocokkan dengan barang yang sudah ada: pilihan manual, kode pabrik, lalu nama (dengan/tanpa nama merek)
+  const bMap = useMemo(() => new Map(barang.map((b) => [b.id, b])), [barang]);
   const cocok = useMemo(() => {
     const perKode = new Map(barang.filter((b) => b.kode_pabrik).map((b) => [b.kode_pabrik!.toLowerCase(), b]));
+    const perKodeAcc = new Map(barang.filter((b) => b.kode_accurate).map((b) => [b.kode_accurate!.toLowerCase(), b]));
     const perNama = new Map(barang.map((b) => [normalNama(b.nama), b]));
-    return items.map((i) => (i.kode_pabrik && perKode.get(i.kode_pabrik.toLowerCase())) || perNama.get(normalNama(i.nama)) || null);
-  }, [items, barang]);
+    const merek = pb ? ` ${pb.nama.toLowerCase()}` : "";
+    const tanpaMerek = (n: string) => (merek && n.endsWith(merek) ? n.slice(0, -merek.length) : n);
+    return items.map((i) => {
+      if (i.pasangan === null) return null;
+      if (i.pasangan != null) return bMap.get(i.pasangan) ?? null;
+      const k = i.kode_pabrik.toLowerCase();
+      return (k && (perKode.get(k) || perKodeAcc.get(k))) || perNama.get(tanpaMerek(normalNama(i.nama))) || null;
+    });
+  }, [items, barang, bMap, pb]);
+
+  /** "YY0246 — Amora Basket" untuk pilihan manual */
+  const labelBarang = (b: Barang) => `${b.kode_accurate ?? b.kode_pabrik ?? "-"} — ${b.nama}`;
+  const perLabel = useMemo(() => new Map(barang.map((b) => [labelBarang(b), b])), [barang]);
 
   const ringkasan = useMemo(() => {
     const r = { baru: 0, naik: 0, turun: 0, sama: 0, hilang: 0 };
@@ -130,7 +145,7 @@ export default function ImporPricelist() {
       if (!b) { r.baru++; return; }
       dipakai.add(b.id);
       const lama = hargaLama.get(b.id);
-      if (!lama) { r.baru++; return; }
+      if (!lama) return; // sudah ada di master, harga pertama kali
       const d = hargaNet(it.harga, it.diskon || diskonSemua) - hargaNet(lama.harga, lama.diskon);
       if (Math.abs(d) < 0.5) r.sama++; else if (d > 0) r.naik++; else r.turun++;
     });
@@ -167,9 +182,11 @@ export default function ImporPricelist() {
       // perbarui isi per coly barang lama kalau berubah
       for (const [i, b] of cocok.entries()) {
         const it = items[i];
-        if (b && it.isi_per_coly != null && it.isi_per_coly !== b.isi_per_coly) {
-          await supabase.from("barang").update({ isi_per_coly: it.isi_per_coly, isi_satuan: it.isi_satuan || b.isi_satuan }).eq("id", b.id);
-        }
+        if (!b) continue;
+        const isi: Partial<Barang> = {};
+        if (it.isi_per_coly != null && it.isi_per_coly !== b.isi_per_coly) { isi.isi_per_coly = it.isi_per_coly; isi.isi_satuan = it.isi_satuan || b.isi_satuan; }
+        if (!b.kode_pabrik && it.kode_pabrik) isi.kode_pabrik = it.kode_pabrik;
+        if (Object.keys(isi).length) await supabase.from("barang").update(isi).eq("id", b.id); // bentrok kode pabrik diabaikan
       }
       // harga (barang yang muncul dua kali: pakai yang terakhir)
       const hargaRows = new Map<number, { pricelist_id: number; barang_id: number; harga: number; diskon: string }>();
@@ -217,7 +234,7 @@ export default function ImporPricelist() {
         <>
           <div className="statistik">
             <div className="kartu"><div className="kecil">Barang di file</div><div className="angka">{items.length}</div></div>
-            <div className="kartu"><div className="kecil">Barang baru</div><div className="angka">{ringkasan.baru}</div></div>
+            <div className="kartu"><div className="kecil">Barang baru (belum ada di master)</div><div className="angka">{ringkasan.baru}</div></div>
             <div className="kartu"><div className="kecil">Harga naik</div><div className="angka" style={{ color: "var(--merah)" }}>{ringkasan.naik}</div></div>
             <div className="kartu"><div className="kecil">Harga turun</div><div className="angka" style={{ color: "var(--hijau)" }}>{ringkasan.turun}</div></div>
             <div className="kartu"><div className="kecil">Tidak ada di pricelist ini</div><div className="angka">{ringkasan.hilang}</div></div>
@@ -228,10 +245,11 @@ export default function ImporPricelist() {
               <label className="baris">Diskon untuk baris yang kosong <input value={diskonSemua} onChange={(e) => setDiskonSemua(e.target.value)} placeholder="10+5" style={{ width: 100 }} /></label>
               <span className="kecil">Baris kuning = harga berubah. Cek ulang angka hasil AI sebelum menyimpan.</span>
             </div>
+            <datalist id="daftar-barang">{barang.map((b) => <option key={b.id} value={labelBarang(b)} />)}</datalist>
             <div className="gulir">
               <table>
                 <thead><tr><th>Kode pabrik</th><th>Nama</th><th>Isi/coly</th><th>Satuan isi</th><th className="angka">Harga/coly</th><th>Diskon</th>
-                  <th className="angka">Net</th><th className="angka">Net lama</th><th>Status</th><th></th></tr></thead>
+                  <th className="angka">Net</th><th className="angka">Net lama</th><th>Barang di master</th><th></th></tr></thead>
                 <tbody>
                   {items.map((it, i) => {
                     const b = cocok[i];
@@ -251,8 +269,22 @@ export default function ImporPricelist() {
                         <td><input value={it.diskon} onChange={(e) => ubah(i, "diskon", e.target.value)} placeholder={diskonSemua} style={{ width: 80 }} /></td>
                         <td className="angka">{fmtRp(net)}</td>
                         <td className="angka">{fmtRp(netLama)}</td>
-                        <td>{!b ? <span className="lencana baru">baru</span> : b.kode_accurate ? <span className="kecil">{b.kode_accurate}</span> : <span className="lencana belum">tanpa kode</span>}</td>
-                        <td><button className="tautan" onClick={() => setItems(items.filter((_, j) => j !== i))}>Hapus</button></td>
+                        <td style={{ minWidth: 200 }}>
+                          {b ? (
+                            <div className="baris" style={{ flexWrap: "nowrap" }}>
+                              {b.kode_accurate ? <b className="kecil">{b.kode_accurate}</b> : <span className="lencana belum">tanpa kode</span>}
+                              {normalNama(b.nama) !== normalNama(it.nama) && <span className="kecil">{b.nama}</span>}
+                              <button className="tautan kecil" onClick={() => ubah(i, "pasangan", null)}>lepas</button>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="lencana baru">baru</span>
+                              <input list="daftar-barang" placeholder="atau pasangkan: ketik kode/nama" style={{ marginTop: 4 }}
+                                onChange={(e) => { const x = perLabel.get(e.target.value); if (x) ubah(i, "pasangan", x.id); }} />
+                            </>
+                          )}
+                        </td>
+                        <td><button className="tautan" title="Hapus baris" onClick={() => setItems(items.filter((_, j) => j !== i))}>✕</button></td>
                       </tr>
                     );
                   })}
