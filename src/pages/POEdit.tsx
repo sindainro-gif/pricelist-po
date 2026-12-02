@@ -111,6 +111,12 @@ export default function POEdit() {
         {bisaUbah && (
           <div style={{ position: "relative", marginBottom: 10 }}>
             <input placeholder="Tambah barang: ketik nama atau kode…" value={cari} onChange={(e) => setCari(e.target.value)} style={{ width: "100%" }} />
+            {cari.length >= 2 && hasilCari.length === 0 && (
+              <div className="peringatan kecil" style={{ marginTop: 6 }}>
+                Tidak ada barang "{cari}" di master {pabrik.nama} (atau sudah ada di PO ini). Kalau barangnya ada di Accurate,
+                upload ulang daftar barang di menu <Link to="/accurate">Upload Data Accurate</Link>.
+              </div>
+            )}
             {hasilCari.length > 0 && (
               <div className="kartu" style={{ position: "absolute", zIndex: 5, left: 0, right: 0, padding: 0, maxHeight: 300, overflow: "auto" }}>
                 {hasilCari.map((b) => {
