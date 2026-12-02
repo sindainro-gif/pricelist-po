@@ -91,7 +91,7 @@ export default function POEdit() {
       <div className="kepala">
         <div>
           <h1>{po.nomor} <span className={`lencana ${po.status}`}>{po.status}</span></h1>
-          <p>{pabrik.nama} · database {pabrik.database_accurate} · {po.sumber === "otomatis" ? "dibuat dari SO" : "manual"}
+          <p>{pabrik.nama} · database {po.database_accurate} · {po.sumber === "otomatis" ? "dibuat dari SO" : "manual"}
             {po.diekspor_at && ` · diekspor ${fmtTanggal(po.diekspor_at)}`}</p>
         </div>
         <Link to="/po"><button className="kedua">Kembali</button></Link>

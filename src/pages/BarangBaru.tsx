@@ -48,7 +48,7 @@ export default function BarangBaru() {
               const p = pabrik.get(b.pabrik_id);
               return (
                 <tr key={b.id}><td><b>{b.kode_accurate}</b></td><td>{p ? namaAccurate(b.nama, p.nama) : b.nama}</td>
-                  <td>{p?.nama}</td><td>{p?.database_accurate}</td><td>{b.satuan}</td></tr>
+                  <td>{p?.nama}</td><td>{p?.databases.join(", ")}</td><td>{b.satuan}</td></tr>
               );
             })}
             {barang.length === 0 && <tr><td colSpan={5} className="kecil">Tidak ada barang baru. Kode baru dibuat di menu <Link to="/barang?status=belum">Barang</Link>.</td></tr>}

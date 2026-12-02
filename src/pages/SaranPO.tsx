@@ -28,7 +28,7 @@ export default function SaranPO() {
       const up = cek(await supabase.from("accurate_terkini").select("id, created_at, jenis").eq("database_accurate", db)) as Upload[];
       const u = Object.fromEntries(up.map((x) => [x.jenis, x]));
       setUpload(u);
-      const pb = cek(await supabase.from("pabrik").select("*").eq("database_accurate", db).order("nama")) as Pabrik[];
+      const pb = cek(await supabase.from("pabrik").select("*").contains("databases", [db]).order("nama")) as Pabrik[];
       setPabrik(pb);
       if (!u.so) { setBaris([]); setMemuat(false); return; }
 
@@ -40,7 +40,7 @@ export default function SaranPO() {
         // PO lokal yang belum tercermin di laporan PO Accurate terakhir
         idPabrik.length ? ambilSemua<any>((a, z) => supabase.from("po")
           .select("id, status, diekspor_at, po_detail(qty, barang(kode_accurate), po_sumber(so_nomor, qty))")
-          .in("pabrik_id", idPabrik).range(a, z)) : Promise.resolve([]),
+          .in("pabrik_id", idPabrik).eq("database_accurate", db).range(a, z)) : Promise.resolve([]),
         hargaBerlaku(),
       ]);
       setHarga(h);
@@ -95,7 +95,7 @@ export default function SaranPO() {
         const dipilih = daftar.filter((b) => b.pilih && b.qty > 0);
         if (!dipilih.length) continue;
         const { data: nomor } = await supabase.rpc("nomor_po_berikutnya", { p_tanggal: tanggal });
-        const po = cek(await supabase.from("po").insert({ pabrik_id: pabrikId, nomor, tanggal, sumber: "otomatis", status: "draft" }).select().single());
+        const po = cek(await supabase.from("po").insert({ pabrik_id: pabrikId, nomor, tanggal, database_accurate: db, sumber: "otomatis", status: "draft" }).select().single());
         const det = cek(await supabase.from("po_detail").insert(dipilih.map((b) => {
           const h = harga.get(b.barang!.id);
           return { po_id: po.id, barang_id: b.barang!.id, qty: b.qty, satuan: b.barang!.satuan || "Coly", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null };

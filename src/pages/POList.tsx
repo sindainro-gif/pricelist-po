@@ -15,9 +15,11 @@ export default function POList() {
   const [masalah, setMasalah] = useState<MasalahEkspor | null>(null);
   const [pesan, setPesan] = useState("");
   const [pabrikBaru, setPabrikBaru] = useState("");
+  const [dbBaru, setDbBaru] = useState("");
+  const pbBaru = pabrik.find((p) => p.id === Number(pabrikBaru));
 
   const muat = async () => {
-    let q = supabase.from("po").select("*, pabrik(nama, database_accurate), po_detail(qty, harga, diskon)").order("created_at", { ascending: false }).limit(300);
+    let q = supabase.from("po").select("*, pabrik(nama), po_detail(qty, harga, diskon)").order("created_at", { ascending: false }).limit(300);
     if (status) q = q.eq("status", status);
     const { data } = await q;
     setDaftar(data ?? []);
@@ -29,7 +31,9 @@ export default function POList() {
   async function buatManual() {
     if (!pabrikBaru) return;
     const { data: nomor } = await supabase.rpc("nomor_po_berikutnya", { p_tanggal: hariIni() });
-    const po = cek(await supabase.from("po").insert({ pabrik_id: Number(pabrikBaru), nomor, sumber: "manual" }).select().single());
+    const db = pbBaru!.databases.length === 1 ? pbBaru!.databases[0] : dbBaru;
+    if (!db) return;
+    const po = cek(await supabase.from("po").insert({ pabrik_id: Number(pabrikBaru), nomor, database_accurate: db, sumber: "manual" }).select().single());
     nav(`/po/${po.id}`);
   }
 
@@ -58,11 +62,17 @@ export default function POList() {
       <div className="kepala">
         <div><h1>Daftar PO</h1><p>Draft → Final → Diekspor ke Accurate</p></div>
         <div className="baris">
-          <select value={pabrikBaru} onChange={(e) => setPabrikBaru(e.target.value)}>
+          <select value={pabrikBaru} onChange={(e) => { setPabrikBaru(e.target.value); setDbBaru(""); }}>
             <option value="">PO manual untuk pabrik…</option>
             {pabrik.map((p) => <option key={p.id} value={p.id}>{p.nama}</option>)}
           </select>
-          <button disabled={!pabrikBaru} onClick={buatManual}>Buat PO manual</button>
+          {pbBaru && pbBaru.databases.length > 1 && (
+            <select value={dbBaru} onChange={(e) => setDbBaru(e.target.value)}>
+              <option value="">Database…</option>
+              {pbBaru.databases.map((d) => <option key={d}>{d}</option>)}
+            </select>
+          )}
+          <button disabled={!pbBaru || (pbBaru.databases.length > 1 && !dbBaru)} onClick={buatManual}>Buat PO manual</button>
         </div>
       </div>
 
@@ -111,7 +121,7 @@ export default function POList() {
                 <td><Link to={`/po/${p.id}`}>{p.nomor}</Link></td>
                 <td>{fmtTanggal(p.tanggal)}</td>
                 <td>{p.pabrik.nama}</td>
-                <td>{p.pabrik.database_accurate}</td>
+                <td>{p.database_accurate}</td>
                 <td>{p.sumber}</td>
                 <td className="angka">{p.po_detail.length}</td>
                 <td className="angka">{fmtRp(total(p))}</td>

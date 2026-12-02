@@ -16,9 +16,11 @@ export const DATABASES: DB[] = ["pelangi", "persada"];
 export interface Pabrik {
   id: number;
   nama: string;
-  database_accurate: DB;
+  /** database Accurate tempat pabrik ini dipakai */
+  databases: DB[];
   prefix_kode: string;
-  kode_pemasok: string | null;
+  /** kode pemasok per database, mis. { pelangi: "V.001", persada: "S.010" } */
+  kode_pemasok: Partial<Record<DB, string>>;
   termin: string | null;
   ppn: boolean;
   catatan: string | null;
@@ -61,6 +63,7 @@ export interface PO {
   pabrik_id: number;
   nomor: string;
   tanggal: string;
+  database_accurate: DB;
   status: "draft" | "final" | "diekspor";
   sumber: "manual" | "otomatis";
   catatan: string | null;
