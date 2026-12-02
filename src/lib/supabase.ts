@@ -1,8 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 
+// URL dan publishable key aman untuk browser; data dilindungi login + RLS.
+// Nilai cadangan dipakai kalau variabel env tidak ikut saat build (mis. di Netlify).
+const URL_DEFAULT = "https://wdjqwzxqhnhwqnicypja.supabase.co";
+const KEY_DEFAULT = "sb_publishable_tnrAz35VuPuUmRYUKOfmow_cJxnA18p";
+
 export const supabase = createClient(
-  import.meta.env.VITE_SUPABASE_URL as string,
-  import.meta.env.VITE_SUPABASE_KEY as string,
+  (import.meta.env.VITE_SUPABASE_URL as string) || URL_DEFAULT,
+  (import.meta.env.VITE_SUPABASE_KEY as string) || KEY_DEFAULT,
 );
 
 export type DB = "pelangi" | "persada";
