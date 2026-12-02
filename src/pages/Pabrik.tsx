@@ -24,8 +24,10 @@ export default function PabrikPage() {
       : await supabase.from("pabrik").insert(isi);
     if (res.error) {
       setGalat(res.error.message.includes("prefix_kode")
-        ? "Prefix kode harus 2 huruf dan belum dipakai pabrik lain"
-        : res.error.message);
+        ? "Prefix kode harus 2 huruf besar, misal YY"
+        : res.error.message.includes("pabrik_nama_db")
+          ? "Pabrik dengan nama itu sudah ada di database yang sama"
+          : res.error.message);
       return;
     }
     setForm(kosong);

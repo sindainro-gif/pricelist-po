@@ -71,6 +71,9 @@ export default function DataAccurate() {
   const [pesan, setPesan] = useState<{ ok: boolean; teks: string } | null>(null);
   const [proses, setProses] = useState(false);
   const [riwayat, setRiwayat] = useState<any[]>([]);
+  // daftar barang terakhir yang dibaca, dan merek di dalamnya yang belum terdaftar sebagai pabrik
+  const [barisBarang, setBarisBarang] = useState<BarisBarang[]>([]);
+  const [merekBaru, setMerekBaru] = useState<{ merek: string; prefix: string; jumlah: number; pilih: boolean }[]>([]);
 
   const muatRiwayat = () =>
     supabase.from("accurate_upload").select("*").order("created_at", { ascending: false }).limit(20)
@@ -104,7 +107,7 @@ export default function DataAccurate() {
 
       let tambahan = "";
       if (jenis === "barang") {
-        tambahan = await cocokkanBarang(hasil
+        const bb = hasil
           .map((r) => ({
             kode_barang: String(r.kode_barang ?? "").trim().toUpperCase(),
             nama_barang: r.nama_barang != null ? String(r.nama_barang).trim() : null,
@@ -114,7 +117,9 @@ export default function DataAccurate() {
             isi_satuan: r.isi_satuan != null && String(r.isi_satuan).trim() ? String(r.isi_satuan).trim() : null,
             nonaktif: String(r.nonaktif ?? "").trim().toUpperCase() === "YA",
           }))
-          .filter((r) => r.kode_barang));
+          .filter((r) => r.kode_barang);
+        setBarisBarang(bb);
+        tambahan = await cocokkanBarang(bb);
       }
       setPesan({ ok: true, teks: `${baris.length} baris tersimpan untuk database ${db}.${tambahan}` });
       setRows(null);
@@ -135,9 +140,12 @@ export default function DataAccurate() {
     const namaAcc = new Map(baris.filter((b) => b.nama_barang).map((b) => [normalNama(b.nama_barang!), b.kode_barang]));
     const pabrik = cek(await supabase.from("pabrik").select("id, nama, prefix_kode").eq("database_accurate", db));
     const idPabrik = pabrik.map((p) => p.id);
-    if (!idPabrik.length) return " Belum ada pabrik untuk database ini, jadi barang belum dimasukkan ke master. Isi menu Pabrik dulu lalu upload ulang.";
-    const lokal = await ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").in("pabrik_id", idPabrik).range(a, z));
-    const dipakai = new Set(lokal.map((b) => b.kode_accurate).filter(Boolean));
+    const lokal = idPabrik.length
+      ? await ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").in("pabrik_id", idPabrik).range(a, z))
+      : [];
+    // semua kode yang sudah dipakai di master (database mana pun) supaya tidak dobel
+    const semuaKode = await ambilSemua<{ kode_accurate: string | null }>((a, z) => supabase.from("barang").select("kode_accurate").not("kode_accurate", "is", null).range(a, z));
+    const dipakai = new Set(semuaKode.map((b) => b.kode_accurate).filter(Boolean));
     let terkonfirmasi = 0, dipasangkan = 0;
     for (const b of lokal) {
       if (b.status_accurate === "baru" && b.kode_accurate && kodeAcc.has(b.kode_accurate)) {
@@ -157,12 +165,24 @@ export default function DataAccurate() {
     const perPrefix = new Map(pabrik.map((p) => [p.prefix_kode, p]));
     const cariPabrik = (b: BarisBarang) => (b.merek && perNama.get(b.merek.toLowerCase())) || (!b.merek ? perPrefix.get(b.kode_barang.slice(0, 2)) : undefined);
     let nonaktif = 0, tanpaPabrik = 0;
+    const belum = new Map<string, Map<string, number>>(); // merek (huruf kecil) -> prefix -> jumlah
+    const namaAsli = new Map<string, string>(); // "biggy" -> "Biggy" (ejaan yang pertama ditemukan)
     const baru = [];
     for (const b of baris) {
       if (!b.nama_barang || dipakai.has(b.kode_barang)) continue;
       if (b.nonaktif) { nonaktif++; continue; }
       const p = cariPabrik(b);
-      if (!p) { tanpaPabrik++; continue; }
+      if (!p) {
+        tanpaPabrik++;
+        if (b.merek) {
+          const kunci = b.merek.toLowerCase();
+          if (!belum.has(kunci)) { belum.set(kunci, new Map()); namaAsli.set(kunci, b.merek); }
+          const m = belum.get(kunci)!;
+          const pre = b.kode_barang.slice(0, 2);
+          if (/^[A-Z]{2}$/.test(pre)) m.set(pre, (m.get(pre) ?? 0) + 1);
+        }
+        continue;
+      }
       dipakai.add(b.kode_barang);
       baru.push({
         pabrik_id: p.id,
@@ -175,11 +195,31 @@ export default function DataAccurate() {
       });
     }
     for (const k of potong(baru, 500)) cek(await supabase.from("barang").insert(k));
+    setMerekBaru([...belum.entries()]
+      .map(([kunci, m]) => {
+        const urut = [...m.entries()].sort((a, b) => b[1] - a[1]);
+        return { merek: namaAsli.get(kunci)!, prefix: urut[0]?.[0] ?? "", jumlah: urut.reduce((t, x) => t + x[1], 0), pilih: true };
+      })
+      .sort((a, b) => b.jumlah - a.jumlah));
 
     return ` ${baru.length} barang masuk ke master barang, ` +
       `${dipasangkan} barang dari pricelist dipasangkan dengan kodenya, ${terkonfirmasi} barang baru terkonfirmasi ada di Accurate.` +
       (nonaktif ? ` ${nonaktif} barang non-aktif dilewati.` : "") +
-      (tanpaPabrik ? ` ${tanpaPabrik} barang dilewati karena pabriknya belum terdaftar di menu Pabrik untuk database ${db} (upload ulang setelah pabriknya ditambahkan).` : "");
+      (tanpaPabrik ? ` ${tanpaPabrik} barang belum masuk karena pabriknya belum terdaftar untuk database ${db}. Daftarkan pabriknya di bawah.` : "");
+  }
+
+  /** Daftarkan merek yang dipilih sebagai pabrik di database ini, lalu proses ulang daftar barang. */
+  async function daftarkanPabrik() {
+    setProses(true);
+    try {
+      const pilih = merekBaru.filter((m) => m.pilih && /^[A-Z]{2}$/.test(m.prefix));
+      cek(await supabase.from("pabrik").insert(pilih.map((m) => ({ nama: m.merek, database_accurate: db, prefix_kode: m.prefix }))));
+      const hasil = await cocokkanBarang(barisBarang);
+      setPesan({ ok: true, teks: `${pilih.length} pabrik didaftarkan.${hasil} Lengkapi kode pemasok tiap pabrik di menu Pabrik.` });
+    } catch (e: any) {
+      setPesan({ ok: false, teks: e.message });
+    }
+    setProses(false);
   }
 
   const J = JENIS[jenis];
@@ -208,6 +248,30 @@ export default function DataAccurate() {
       {pesan && <div className={pesan.ok ? "sukses" : "galat"} style={{ marginBottom: 12 }}>{pesan.teks}</div>}
       {rows && !proses && <PemetaanKolom rows={rows} fields={J.fields} simpanKey={`peta-accurate-${jenis}`} onSiap={simpan} />}
       {proses && <div className="kartu">Menyimpan…</div>}
+
+      {!proses && merekBaru.length > 0 && (
+        <div className="kartu">
+          <h3>Pabrik belum terdaftar di database {db} ({merekBaru.length})</h3>
+          <p className="kecil">Diambil dari kolom Pemasok. Prefix diisi dari 2 huruf awal kode yang paling sering dipakai merek itu; ubah kalau perlu. Hapus centang merek yang bukan pabrik.</p>
+          <table>
+            <thead><tr><th></th><th>Merek / pabrik</th><th>Prefix</th><th className="angka">Barang</th></tr></thead>
+            <tbody>
+              {merekBaru.map((m, i) => (
+                <tr key={m.merek}>
+                  <td><input type="checkbox" checked={m.pilih} onChange={(e) => setMerekBaru(merekBaru.map((x, j) => (j === i ? { ...x, pilih: e.target.checked } : x)))} /></td>
+                  <td>{m.merek}</td>
+                  <td style={{ width: 90 }}><input maxLength={2} value={m.prefix}
+                    onChange={(e) => setMerekBaru(merekBaru.map((x, j) => (j === i ? { ...x, prefix: e.target.value.toUpperCase() } : x)))} /></td>
+                  <td className="angka">{m.jumlah}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button style={{ marginTop: 10 }} disabled={!merekBaru.some((m) => m.pilih)} onClick={daftarkanPabrik}>
+            Daftarkan {merekBaru.filter((m) => m.pilih).length} pabrik ke {db} & masukkan barangnya
+          </button>
+        </div>
+      )}
 
       <div className="kartu gulir">
         <h3>Riwayat upload</h3>
