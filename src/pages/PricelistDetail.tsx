@@ -7,6 +7,7 @@ interface Baris {
   barang_id: number;
   harga: number;
   diskon: string;
+  keterangan: string;
   barang: { nama: string; kode_pabrik: string | null; kode_accurate: string | null; isi_per_coly: number | null; isi_satuan: string | null };
   sebelum?: { harga: number; diskon: string };
 }
@@ -24,7 +25,7 @@ export default function PricelistDetail() {
       if (!p) return;
       setPl(p);
       const { data: h } = await supabase.from("harga")
-        .select("barang_id, harga, diskon, barang(nama, kode_pabrik, kode_accurate, isi_per_coly, isi_satuan)")
+        .select("barang_id, harga, diskon, keterangan, barang(nama, kode_pabrik, kode_accurate, isi_per_coly, isi_satuan)")
         .eq("pricelist_id", id).order("barang_id");
       // pricelist sebelumnya dari pabrik yang sama
       const { data: prev } = await supabase.from("pricelist").select("id")
@@ -42,6 +43,15 @@ export default function PricelistDetail() {
       }
     })();
   }, [id]);
+
+  /** Simpan keterangan/promo satu barang di pricelist ini (saat kolom ditinggalkan). */
+  async function simpanKeterangan(barangId: number, nilai: string) {
+    const lama = baris.find((b) => b.barang_id === barangId)?.keterangan ?? "";
+    if (nilai.trim() === lama) return;
+    const { error } = await supabase.from("harga").update({ keterangan: nilai.trim() }).eq("pricelist_id", pl!.id).eq("barang_id", barangId);
+    if (error) { alert(error.message); return; }
+    setBaris((x) => x.map((b) => (b.barang_id === barangId ? { ...b, keterangan: nilai.trim() } : b)));
+  }
 
   /** Hapus pricelist + harganya + file asli. Barang di master dan PO yang sudah dibuat tidak berubah. */
   async function hapus() {
@@ -69,7 +79,7 @@ export default function PricelistDetail() {
       </div>
       <div className="kartu gulir">
         <table>
-          <thead><tr><th>Kode pabrik</th><th>Nama</th><th>Isi</th><th>Kode Accurate</th><th className="angka">Harga</th><th>Diskon</th>
+          <thead><tr><th>Kode pabrik</th><th>Nama</th><th>Isi</th><th>Kode Accurate</th><th className="angka">Harga</th><th>Diskon</th><th>Keterangan / promo</th>
             <th className="angka">Net</th><th className="angka">Sebelumnya (net)</th><th>Perubahan</th></tr></thead>
           <tbody>
             {baris.map((b) => {
@@ -82,6 +92,10 @@ export default function PricelistDetail() {
                   <td>{b.barang.isi_per_coly ?? ""} {b.barang.isi_satuan ?? ""}</td>
                   <td>{b.barang.kode_accurate}</td>
                   <td className="angka">{fmtRp(b.harga)}</td><td>{b.diskon}</td>
+                  <td style={{ minWidth: 200 }}>
+                    <textarea rows={1} defaultValue={b.keterangan} placeholder="promo" style={{ width: "100%" }}
+                      onBlur={(e) => simpanKeterangan(b.barang_id, e.target.value)} />
+                  </td>
                   <td className="angka">{fmtRp(net)}</td>
                   <td className="angka">{fmtRp(netLama)}</td>
                   <td>{netLama == null ? <span className="lencana baru">baru</span>

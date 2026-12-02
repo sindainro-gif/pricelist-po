@@ -143,7 +143,8 @@ export default function POEdit() {
                 return (
                   <tr key={b.barang_id} className={beda ? "beda" : ""}>
                     <td>{br?.kode_accurate ?? <span className="lencana belum">tanpa kode</span>}</td>
-                    <td>{br?.nama}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}</td>
+                    <td>{br?.nama}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}
+                      {harga.get(b.barang_id)?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {harga.get(b.barang_id)!.keterangan}</div>}</td>
                     <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}</td>
                     <td style={{ width: 120 }}>{bisaUbah ? <input type="number" value={b.harga} onChange={(e) => ubah(i, { harga: Number(e.target.value) })} /> : fmtRp(b.harga)}
                       {beda && <div className="kecil">pricelist {fmtRp(b.harga_pricelist)}</div>}</td>

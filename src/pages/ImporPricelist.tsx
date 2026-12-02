@@ -11,6 +11,8 @@ interface Item {
   isi_satuan: string;
   harga: number;
   diskon: string;
+  /** promo / catatan khusus barang ini, disimpan bersama harganya */
+  keterangan: string;
   catatan?: string;
   /** undefined = cocokkan otomatis, null = barang baru, angka = id barang yang dipilih manual */
   pasangan?: number | null;
@@ -25,6 +27,7 @@ const FIELDS = [
   { key: "isi_satuan", label: "Satuan isi (pcs/lusin)", tebak: ["satuan", "unit"] },
   { key: "harga", label: "Harga per coly", wajib: true, tebak: ["harga", "price", "hrg"] },
   { key: "diskon", label: "Diskon", tebak: ["disc", "diskon", "potongan"] },
+  { key: "keterangan", label: "Keterangan / promo", tebak: ["keterangan", "promo", "catatan", "bonus"] },
 ];
 
 type Langkah = "pilih" | "petakan" | "baca" | "tinjau";
@@ -95,6 +98,7 @@ export default function ImporPricelist() {
           isi_satuan: r.isi_satuan ?? "",
           harga: perIsi ? r.harga * isi : r.harga,
           diskon: normalDiskon(r.diskon),
+          keterangan: r.keterangan ?? "",
           catatan: perIsi ? `harga per ${r.isi_satuan || "isi"} ${fmtRp(r.harga)} × ${isi}` : r.harga_per === "isi" ? "harga per isi, isi per coly tidak diketahui" : undefined,
         };
       }));
@@ -115,6 +119,7 @@ export default function ImporPricelist() {
         isi_satuan: String(r.isi_satuan ?? "").trim(),
         harga: keAngka(r.harga) ?? NaN,
         diskon: normalDiskon(r.diskon),
+        keterangan: String(r.keterangan ?? "").trim(),
       }))
       .filter((r) => r.nama && !isNaN(r.harga)));
     setLangkah("tinjau");
@@ -241,9 +246,9 @@ export default function ImporPricelist() {
         if (Object.keys(isi).length) await supabase.from("barang").update(isi).eq("id", b.id); // bentrok kode pabrik diabaikan
       }
       // harga (barang yang muncul dua kali: pakai yang terakhir)
-      const hargaRows = new Map<number, { pricelist_id: number; barang_id: number; harga: number; diskon: string }>();
+      const hargaRows = new Map<number, { pricelist_id: number; barang_id: number; harga: number; diskon: string; keterangan: string }>();
       items.forEach((it, i) => hargaRows.set(idBarang[i]!, {
-        pricelist_id: pl.id, barang_id: idBarang[i]!, harga: it.harga, diskon: it.diskon || normalDiskon(diskonSemua),
+        pricelist_id: pl.id, barang_id: idBarang[i]!, harga: it.harga, diskon: it.diskon || normalDiskon(diskonSemua), keterangan: it.keterangan.trim(),
       }));
       for (const kelompok of potong([...hargaRows.values()], 500)) cek(await supabase.from("harga").insert(kelompok));
 
@@ -308,7 +313,7 @@ export default function ImporPricelist() {
             <datalist id="daftar-barang">{barang.map((b) => <option key={b.id} value={labelBarang(b)} />)}</datalist>
             <div className="gulir">
               <table>
-                <thead><tr><th>Kode pabrik</th><th>Nama</th><th>Isi/coly</th><th>Satuan isi</th><th className="angka">Harga/coly</th><th>Diskon</th>
+                <thead><tr><th>Kode pabrik</th><th>Nama</th><th>Isi/coly</th><th>Satuan isi</th><th className="angka">Harga/coly</th><th>Diskon</th><th>Keterangan / promo</th>
                   <th className="angka">Net</th><th className="angka">Net lama</th><th>Barang di master</th><th></th></tr></thead>
                 <tbody>
                   {items.map((it, i) => {
@@ -327,6 +332,7 @@ export default function ImporPricelist() {
                         <td><input value={it.isi_satuan} onChange={(e) => ubah(i, "isi_satuan", e.target.value)} style={{ width: 70 }} /></td>
                         <td><input type="number" value={it.harga} onChange={(e) => ubah(i, "harga", Number(e.target.value))} style={{ width: 110 }} /></td>
                         <td><input value={it.diskon} onChange={(e) => ubah(i, "diskon", e.target.value)} placeholder={diskonSemua} style={{ width: 80 }} /></td>
+                        <td><textarea rows={1} value={it.keterangan} onChange={(e) => ubah(i, "keterangan", e.target.value)} placeholder="promo" style={{ width: 170 }} /></td>
                         <td className="angka">{fmtRp(net)}</td>
                         <td className="angka">{fmtRp(netLama)}</td>
                         <td style={{ minWidth: 200 }}>
@@ -354,7 +360,7 @@ export default function ImporPricelist() {
             </div>
             <div className="baris" style={{ marginTop: 12 }}>
               <button disabled={proses || items.length === 0} onClick={simpan}>{proses ? "Menyimpan…" : `Simpan pricelist (${items.length} barang)`}</button>
-              <button className="kedua" onClick={() => setItems([...items, { kode_pabrik: "", nama: "", isi_per_coly: null, isi_satuan: "", harga: 0, diskon: "" }])}>Tambah baris</button>
+              <button className="kedua" onClick={() => setItems([...items, { kode_pabrik: "", nama: "", isi_per_coly: null, isi_satuan: "", harga: 0, diskon: "", keterangan: "" }])}>Tambah baris</button>
             </div>
           </div>
         </>

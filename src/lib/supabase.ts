@@ -54,6 +54,8 @@ export interface HargaBerlaku {
   barang_id: number;
   harga: number;
   diskon: string;
+  /** promo / catatan barang di pricelist yang berlaku */
+  keterangan: string;
   pricelist_id: number;
   berlaku_dari: string;
 }

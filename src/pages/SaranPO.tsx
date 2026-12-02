@@ -184,7 +184,8 @@ export default function SaranPO() {
                       <tr>
                         <td><input type="checkbox" checked={b.pilih} onChange={(e) => ubah(b.kode, { pilih: e.target.checked })} /></td>
                         <td>{b.kode}</td>
-                        <td>{b.barang!.nama}</td>
+                        <td>{b.barang!.nama}
+                          {h?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {h.keterangan}</div>}</td>
                         <td className="angka">{fmtQty(b.total_so)}</td>
                         <td className="angka">{fmtQty(b.po_accurate + b.po_lokal)}</td>
                         <td className="angka">{fmtQty(b.kurang)}</td>

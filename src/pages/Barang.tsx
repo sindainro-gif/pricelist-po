@@ -109,7 +109,7 @@ export default function BarangPage() {
       <div className="kartu gulir">
         <table>
           <thead>
-            <tr><th>Pabrik</th><th>Kode pabrik</th><th>Nama</th><th>Isi / coly</th><th className="angka">Harga</th><th>Diskon</th>
+            <tr><th>Pabrik</th><th>Kode pabrik</th><th>Nama</th><th>Isi / coly</th><th className="angka">Harga</th><th>Diskon</th><th>Promo</th>
               <th className="angka">Net</th><th>Kode Accurate</th><th>Status</th><th></th></tr>
           </thead>
           <tbody>
@@ -132,6 +132,7 @@ export default function BarangPage() {
                   </td>
                   <td className="angka">{fmtRp(h?.harga)}</td>
                   <td>{h?.diskon}</td>
+                  <td className="kecil" style={{ maxWidth: 220 }}>{h?.keterangan}</td>
                   <td className="angka">{h ? fmtRp(hargaNet(h.harga, h.diskon)) : "-"}</td>
                   <td style={{ width: 120 }}>
                     <input value={(e.kode_accurate ?? b.kode_accurate ?? "") as string}
@@ -145,7 +146,7 @@ export default function BarangPage() {
                 </tr>
               );
             })}
-            {tampil.length === 0 && <tr><td colSpan={10} className="kecil">Tidak ada barang. Barang masuk otomatis saat pricelist diimpor.</td></tr>}
+            {tampil.length === 0 && <tr><td colSpan={11} className="kecil">Tidak ada barang. Barang masuk otomatis saat pricelist diimpor.</td></tr>}
           </tbody>
         </table>
       </div>
