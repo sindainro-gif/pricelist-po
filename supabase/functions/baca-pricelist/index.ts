@@ -54,7 +54,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
-    const { file_base64, media_type, pabrik } = await req.json();
+    const { file_base64, media_type, pabrik, halaman, total_halaman } = await req.json();
     if (!file_base64 || !media_type) {
       return json({ error: "file_base64 dan media_type wajib diisi" }, 400);
     }
@@ -82,7 +82,10 @@ Deno.serve(async (req) => {
       },
       messages: [{
         role: "user",
-        content: [fileBlock, { type: "text", text: PROMPT.replace("{PABRIK}", pabrik || "ini") }],
+        content: [fileBlock, { type: "text", text: PROMPT.replace("{PABRIK}", pabrik || "ini") + (halaman
+          ? `\n\nPENTING: dokumen ini ${total_halaman} halaman dan dibaca per halaman. Ambil HANYA barang yang tercantum di halaman ${halaman}. ` +
+            `Promo, diskon, dan tanggal berlaku boleh diambil dari halaman mana pun. Kalau halaman ${halaman} tidak berisi barang, kembalikan baris kosong.`
+          : "") }],
       }],
     } as any);
     const msg = await stream.finalMessage();

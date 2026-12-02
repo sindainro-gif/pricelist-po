@@ -44,6 +44,7 @@ export default function ImporPricelist() {
   const [diskonSemua, setDiskonSemua] = useState("");
   const [langkah, setLangkah] = useState<Langkah>("pilih");
   const [catatanAI, setCatatanAI] = useState("");
+  const [infoBaca, setInfoBaca] = useState("");
   const [prosesAI, setProsesAI] = useState("");
   const [galat, setGalat] = useState("");
   const [proses, setProses] = useState(false);
@@ -78,14 +79,48 @@ export default function ImporPricelist() {
     setLangkah("baca");
     setProses(true);
     try {
-      const { data, error } = await supabase.functions.invoke("baca-pricelist", {
-        body: { file_base64: await keBase64(file), media_type: file.type, pabrik: pb.nama },
-      });
-      if (error) {
-        let pesan = error.message;
-        try { pesan = (await (error as any).context.json()).error ?? pesan; } catch { /* biarkan */ }
-        throw new Error(pesan);
+      const base64 = await keBase64(file);
+      // PDF dibaca per halaman (paralel) supaya tiap panggilan selesai jauh di bawah batas waktu server
+      let halaman = 1;
+      if (jenis === "pdf") {
+        try {
+          const { PDFDocument } = await import("pdf-lib");
+          halaman = (await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true })).getPageCount();
+        } catch { halaman = 1; }
       }
+      const baca = async (hal?: number) => {
+        const { data, error } = await supabase.functions.invoke("baca-pricelist", {
+          body: { file_base64: base64, media_type: file.type, pabrik: pb.nama, ...(hal ? { halaman: hal, total_halaman: halaman } : {}) },
+        });
+        if (error) {
+          let pesan = error.message;
+          try { pesan = (await (error as any).context.json()).error ?? pesan; } catch { /* biarkan */ }
+          if ((error as any).context?.status === 546) pesan = "waktu proses habis";
+          throw new Error(hal ? `halaman ${hal}: ${pesan}` : pesan);
+        }
+        return data as { berlaku_dari: string | null; baris: any[]; catatan: string };
+      };
+      let hasil: { berlaku_dari: string | null; baris: any[]; catatan: string }[];
+      if (halaman <= 1) {
+        setInfoBaca("Membaca dengan AI…");
+        hasil = [await baca()];
+      } else {
+        hasil = new Array(halaman);
+        let selesai = 0;
+        setInfoBaca(`Membaca ${halaman} halaman dengan AI… (0/${halaman} selesai)`);
+        const antrian = Array.from({ length: halaman }, (_, i) => i + 1);
+        await Promise.all(Array.from({ length: Math.min(3, halaman) }, async () => {
+          for (let hal = antrian.shift(); hal; hal = antrian.shift()) {
+            hasil[hal - 1] = await baca(hal);
+            setInfoBaca(`Membaca ${halaman} halaman dengan AI… (${++selesai}/${halaman} selesai)`);
+          }
+        }));
+      }
+      const data = {
+        berlaku_dari: hasil.find((h) => h.berlaku_dari)?.berlaku_dari ?? null,
+        catatan: [...new Set(hasil.map((h) => h.catatan?.trim()).filter(Boolean))].join(" "),
+        baris: hasil.flatMap((h) => h.baris),
+      };
       if (data.berlaku_dari) setBerlaku(data.berlaku_dari);
       setCatatanAI(data.catatan ?? "");
       setItems((data.baris as any[]).map((r) => {
@@ -283,7 +318,7 @@ export default function ImporPricelist() {
         {langkah !== "pilih" && <button className="kedua" onClick={() => { setLangkah("pilih"); setItems([]); }}>Ulangi</button>}
       </div>
 
-      {langkah === "baca" && <div className="kartu">Membaca {jenis} dengan AI… biasanya 20–90 detik tergantung jumlah halaman.</div>}
+      {langkah === "baca" && <div className="kartu">{infoBaca || "Menyiapkan file…"} Biasanya 30–90 detik.</div>}
 
       {langkah === "petakan" && <PemetaanKolom rows={rows} fields={FIELDS} simpanKey={`peta-pricelist-${pabrikId}`} onSiap={dariExcel} />}
 
