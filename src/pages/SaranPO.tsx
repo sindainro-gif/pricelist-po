@@ -98,7 +98,7 @@ export default function SaranPO() {
         const po = cek(await supabase.from("po").insert({ pabrik_id: pabrikId, nomor, tanggal, sumber: "otomatis", status: "draft" }).select().single());
         const det = cek(await supabase.from("po_detail").insert(dipilih.map((b) => {
           const h = harga.get(b.barang!.id);
-          return { po_id: po.id, barang_id: b.barang!.id, qty: b.qty, satuan: "COLY", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null };
+          return { po_id: po.id, barang_id: b.barang!.id, qty: b.qty, satuan: b.barang!.satuan || "Coly", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null };
         })).select("id, barang_id"));
         const sumber = [];
         for (const d of det) {

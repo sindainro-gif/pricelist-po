@@ -44,7 +44,7 @@ export default function POEdit() {
 
   function tambah(b: Barang) {
     const h = harga.get(b.id);
-    setBaris([...baris, { barang_id: b.id, qty: 1, satuan: "COLY", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null, sumber: [] }]);
+    setBaris([...baris, { barang_id: b.id, qty: 1, satuan: b.satuan || "Coly", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null, sumber: [] }]);
     setCari("");
     setBerubah(true);
   }

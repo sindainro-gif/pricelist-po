@@ -5,6 +5,16 @@ import { bacaSheet, fmtTanggal, keAngka, keTanggal, normalNama, potong } from ".
 
 type Jenis = "so" | "po" | "barang";
 
+interface BarisBarang {
+  kode_barang: string;
+  nama_barang: string | null;
+  satuan: string | null;
+  merek: string;
+  isi_per_coly: number | null;
+  isi_satuan: string | null;
+  nonaktif: boolean;
+}
+
 /** "Amora Basket Yoyo" -> "Amora Basket" (nama merek di akhir dibuang supaya cocok dengan nama di pricelist). */
 function hapusMerek(nama: string, merek: string): string {
   const n = nama.trim();
@@ -40,11 +50,15 @@ const JENIS: Record<Jenis, { judul: string; ket: string; fields: Field[] }> = {
   },
   barang: {
     judul: "Daftar barang",
-    ket: "Daftar barang & jasa dari Accurate. Barang yang 2 huruf awal kodenya sama dengan prefix pabrik otomatis masuk master barang pabrik itu (kode Accurate ikut tersimpan). Juga dipakai untuk menentukan nomor kode baru berikutnya.",
+    ket: "Export Barang & Jasa dari Accurate. Barang otomatis masuk master barang pabrik: pabrik dicari dari kolom Pemasok (nama merek), kalau kosong dari 2 huruf awal kode. Kode Accurate ikut tersimpan. Barang non-aktif dilewati.",
     fields: [
-      { key: "kode_barang", label: "Kode barang", wajib: true, tebak: ["no. barang", "kode barang", "kode", "no."] },
+      { key: "kode_barang", label: "Kode barang", wajib: true, tebak: ["kode barang", "no. barang", "kode"] },
       { key: "nama_barang", label: "Nama barang", wajib: true, tebak: ["nama barang", "nama", "deskripsi"] },
-      { key: "satuan", label: "Satuan", tebak: ["satuan", "unit"] },
+      { key: "satuan", label: "Satuan beli (untuk PO)", tebak: ["satuan beli", "satuan"] },
+      { key: "merek", label: "Pabrik / merek", tebak: ["pemasok", "merek barang", "merek"] },
+      { key: "isi_per_coly", label: "Isi per coly", tebak: ["rasio (2)", "rasio satuan #2"] },
+      { key: "isi_satuan", label: "Satuan isi", tebak: ["satuan"], akhir: true },
+      { key: "nonaktif", label: "Non aktif", tebak: ["non aktif"] },
     ],
   },
 };
@@ -89,7 +103,19 @@ export default function DataAccurate() {
       for (const k of potong(baris, 1000)) cek(await supabase.from("accurate_baris").insert(k.map((b) => ({ ...b, upload_id: up.id }))));
 
       let tambahan = "";
-      if (jenis === "barang") tambahan = await cocokkanBarang(baris);
+      if (jenis === "barang") {
+        tambahan = await cocokkanBarang(hasil
+          .map((r) => ({
+            kode_barang: String(r.kode_barang ?? "").trim().toUpperCase(),
+            nama_barang: r.nama_barang != null ? String(r.nama_barang).trim() : null,
+            satuan: r.satuan != null && String(r.satuan).trim() ? String(r.satuan).trim() : null,
+            merek: r.merek != null ? String(r.merek).trim() : "",
+            isi_per_coly: keAngka(r.isi_per_coly) || null,
+            isi_satuan: r.isi_satuan != null && String(r.isi_satuan).trim() ? String(r.isi_satuan).trim() : null,
+            nonaktif: String(r.nonaktif ?? "").trim().toUpperCase() === "YA",
+          }))
+          .filter((r) => r.kode_barang));
+      }
       setPesan({ ok: true, teks: `${baris.length} baris tersimpan untuk database ${db}.${tambahan}` });
       setRows(null);
       setFile(null);
@@ -104,7 +130,7 @@ export default function DataAccurate() {
    * Cocokkan barang lokal dengan daftar barang Accurate, lalu jadikan barang Accurate yang
    * prefix kodenya milik salah satu pabrik sebagai master barang pabrik itu.
    */
-  async function cocokkanBarang(baris: { kode_barang: string; nama_barang: string | null; satuan: string | null }[]): Promise<string> {
+  async function cocokkanBarang(baris: BarisBarang[]): Promise<string> {
     const kodeAcc = new Set(baris.map((b) => b.kode_barang));
     const namaAcc = new Map(baris.filter((b) => b.nama_barang).map((b) => [normalNama(b.nama_barang!), b.kode_barang]));
     const pabrik = cek(await supabase.from("pabrik").select("id, nama, prefix_kode").eq("database_accurate", db));
@@ -126,27 +152,34 @@ export default function DataAccurate() {
         }
       }
     }
-    // Barang Accurate yang belum ada di master: masukkan ke pabrik sesuai prefix kodenya
+    // Barang Accurate yang belum ada di master: pabrik dari kolom Pemasok (merek), cadangannya prefix kode
+    const perNama = new Map(pabrik.map((p) => [p.nama.trim().toLowerCase(), p]));
     const perPrefix = new Map(pabrik.map((p) => [p.prefix_kode, p]));
-    const baru = baris
-      .filter((b) => b.nama_barang && !dipakai.has(b.kode_barang) && perPrefix.has(b.kode_barang.slice(0, 2)))
-      .map((b) => {
-        const p = perPrefix.get(b.kode_barang.slice(0, 2))!;
-        return {
-          pabrik_id: p.id,
-          nama: hapusMerek(b.nama_barang!, p.nama),
-          kode_accurate: b.kode_barang,
-          satuan: b.satuan?.toUpperCase() || "COLY",
-          status_accurate: "ada",
-        };
+    const cariPabrik = (b: BarisBarang) => (b.merek && perNama.get(b.merek.toLowerCase())) || (!b.merek ? perPrefix.get(b.kode_barang.slice(0, 2)) : undefined);
+    let nonaktif = 0, tanpaPabrik = 0;
+    const baru = [];
+    for (const b of baris) {
+      if (!b.nama_barang || dipakai.has(b.kode_barang)) continue;
+      if (b.nonaktif) { nonaktif++; continue; }
+      const p = cariPabrik(b);
+      if (!p) { tanpaPabrik++; continue; }
+      dipakai.add(b.kode_barang);
+      baru.push({
+        pabrik_id: p.id,
+        nama: hapusMerek(b.nama_barang, p.nama),
+        kode_accurate: b.kode_barang,
+        satuan: b.satuan || "Coly",
+        isi_per_coly: b.isi_per_coly,
+        isi_satuan: b.isi_satuan,
+        status_accurate: "ada",
       });
-    const unik = [...new Map(baru.map((b) => [b.kode_accurate, b])).values()];
-    for (const k of potong(unik, 500)) cek(await supabase.from("barang").insert(k));
-    const tanpaPabrik = baris.filter((b) => !perPrefix.has(b.kode_barang.slice(0, 2))).length;
+    }
+    for (const k of potong(baru, 500)) cek(await supabase.from("barang").insert(k));
 
-    return ` ${unik.length} barang Accurate dimasukkan ke master barang (pabrik ditentukan dari 2 huruf awal kode), ` +
+    return ` ${baru.length} barang masuk ke master barang, ` +
       `${dipasangkan} barang dari pricelist dipasangkan dengan kodenya, ${terkonfirmasi} barang baru terkonfirmasi ada di Accurate.` +
-      (tanpaPabrik ? ` ${tanpaPabrik} barang dilewati karena prefix kodenya belum terdaftar di menu Pabrik.` : "");
+      (nonaktif ? ` ${nonaktif} barang non-aktif dilewati.` : "") +
+      (tanpaPabrik ? ` ${tanpaPabrik} barang dilewati karena pabriknya belum terdaftar di menu Pabrik untuk database ${db} (upload ulang setelah pabriknya ditambahkan).` : "");
   }
 
   const J = JENIS[jenis];

@@ -4,8 +4,28 @@ export interface Field {
   key: string;
   label: string;
   wajib?: boolean;
-  /** kata kunci untuk menebak kolom otomatis */
+  /** kata kunci untuk menebak kolom otomatis, urut dari yang paling diutamakan */
   tebak?: string[];
+  /** kalau ada beberapa kolom dengan judul sama, pilih yang paling kanan */
+  akhir?: boolean;
+}
+
+/** Cari kolom untuk satu field: per kata kunci, judul yang sama persis dulu, baru yang mengandung kata itu. */
+function tebakKolom(judul: string[], f: Field): number {
+  const j = judul.map((x) => x.trim().toLowerCase());
+  const cari = (cocok: (x: string) => boolean) => {
+    const idx = j.map((x, i) => (cocok(x) ? i : -1)).filter((i) => i >= 0);
+    return idx.length ? (f.akhir ? idx[idx.length - 1] : idx[0]) : -1;
+  };
+  for (const t of (f.tebak ?? [f.label]).map((x) => x.toLowerCase())) {
+    const persis = cari((x) => x === t);
+    if (persis >= 0) return persis;
+  }
+  for (const t of (f.tebak ?? [f.label]).map((x) => x.toLowerCase())) {
+    const mengandung = cari((x) => x.includes(t));
+    if (mengandung >= 0) return mengandung;
+  }
+  return -1;
 }
 
 interface Props {
@@ -48,7 +68,7 @@ export default function PemetaanKolom({ rows, fields, simpanKey, onSiap }: Props
     for (const f of fields) {
       const lama = tersimpan?.map[f.key];
       if (lama != null && lama < judul.length && tersimpan?.header === header) { m[f.key] = lama; continue; }
-      const idx = judul.findIndex((j) => (f.tebak ?? [f.label]).some((t) => j.toLowerCase().includes(t.toLowerCase())));
+      const idx = tebakKolom(judul, f);
       if (idx >= 0) m[f.key] = idx;
     }
     setMap(m);
