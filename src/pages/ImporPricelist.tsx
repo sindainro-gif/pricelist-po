@@ -14,6 +14,8 @@ interface Item {
   catatan?: string;
   /** undefined = cocokkan otomatis, null = barang baru, angka = id barang yang dipilih manual */
   pasangan?: number | null;
+  /** hasil pencocokan AI, untuk ditampilkan supaya dicek */
+  ai?: { yakin: "tinggi" | "sedang" | "rendah"; alasan: string };
 }
 
 const FIELDS = [
@@ -39,6 +41,7 @@ export default function ImporPricelist() {
   const [diskonSemua, setDiskonSemua] = useState("");
   const [langkah, setLangkah] = useState<Langkah>("pilih");
   const [catatanAI, setCatatanAI] = useState("");
+  const [prosesAI, setProsesAI] = useState("");
   const [galat, setGalat] = useState("");
   const [proses, setProses] = useState(false);
   const [barang, setBarang] = useState<Barang[]>([]);
@@ -136,6 +139,55 @@ export default function ImporPricelist() {
   /** "YY0246 — Amora Basket" untuk pilihan manual */
   const labelBarang = (b: Barang) => `${b.kode_accurate ?? b.kode_pabrik ?? "-"} — ${b.nama}`;
   const perLabel = useMemo(() => new Map(barang.map((b) => [labelBarang(b), b])), [barang]);
+
+  /** Minta AI memasangkan baris yang belum cocok dengan master barang pabrik ini. */
+  async function cocokkanAI() {
+    const belum = items.map((it, i) => ({ it, i })).filter(({ it, i }) => !cocok[i] && it.pasangan === undefined);
+    const dipakai = new Set(cocok.filter(Boolean).map((b) => b!.id));
+    const kandidat = barang.filter((b) => !dipakai.has(b.id))
+      .map((b) => ({ id: b.id, kode_accurate: b.kode_accurate, nama: b.nama, isi_per_coly: b.isi_per_coly, isi_satuan: b.isi_satuan }));
+    if (!belum.length || !kandidat.length) return;
+    setGalat("");
+    const hasil = new Map<number, { barang_id: number | null; yakin: "tinggi" | "sedang" | "rendah"; alasan: string }>();
+    try {
+      const kelompok = potong(belum, 60);
+      for (const [n, k] of kelompok.entries()) {
+        setProsesAI(`AI mencocokkan ${belum.length} barang… (${n + 1}/${kelompok.length})`);
+        const { data, error } = await supabase.functions.invoke("cocokkan-barang", {
+          body: {
+            pabrik: pb?.nama,
+            baris: k.map(({ it, i }) => ({ i, kode: it.kode_pabrik, nama: it.nama, isi_per_coly: it.isi_per_coly, isi_satuan: it.isi_satuan })),
+            kandidat,
+          },
+        });
+        if (error) {
+          let pesan = error.message;
+          try { pesan = (await (error as any).context.json()).error ?? pesan; } catch { /* biarkan */ }
+          throw new Error(pesan);
+        }
+        for (const c of data.cocok) hasil.set(c.i, c);
+      }
+      // satu master barang hanya untuk satu baris: yang keyakinannya lebih tinggi menang
+      const peringkat = { tinggi: 3, sedang: 2, rendah: 1 };
+      const pemilik = new Map<number, number>();
+      for (const [i, c] of hasil) {
+        if (c.barang_id == null) continue;
+        const lain = pemilik.get(c.barang_id);
+        if (lain == null || peringkat[c.yakin] > peringkat[hasil.get(lain)!.yakin]) pemilik.set(c.barang_id, i);
+      }
+      const menang = new Set(pemilik.values());
+      setItems((lama) => lama.map((it, i) => {
+        const c = hasil.get(i);
+        if (!c || c.barang_id == null || !menang.has(i)) return it;
+        return { ...it, pasangan: c.barang_id, ai: { yakin: c.yakin, alasan: c.alasan } };
+      }));
+      setProsesAI(`AI memasangkan ${menang.size} dari ${belum.length} barang. Cek yang bertanda AI sebelum menyimpan.`);
+    } catch (e: any) {
+      setProsesAI("");
+      setGalat(`Pencocokan AI gagal: ${e.message}`);
+    }
+  }
+  const jumlahBelum = items.filter((it, i) => !cocok[i] && it.pasangan === undefined).length;
 
   const ringkasan = useMemo(() => {
     const r = { baru: 0, naik: 0, turun: 0, sama: 0, hilang: 0 };
@@ -241,6 +293,14 @@ export default function ImporPricelist() {
           </div>
           {catatanAI && <div className="peringatan" style={{ marginBottom: 12 }}>Catatan AI: {catatanAI}</div>}
           <div className="kartu">
+            {barang.length > 0 && (jumlahBelum > 0 || prosesAI) && (
+              <div className="baris" style={{ marginBottom: 10 }}>
+                <button className="kedua" disabled={jumlahBelum === 0 || prosesAI.startsWith("AI mencocokkan")} onClick={cocokkanAI}>
+                  Cocokkan dengan AI ({jumlahBelum} barang belum cocok)
+                </button>
+                {prosesAI && <span className="kecil">{prosesAI}</span>}
+              </div>
+            )}
             <div className="baris" style={{ marginBottom: 10 }}>
               <label className="baris">Diskon untuk baris yang kosong <input value={diskonSemua} onChange={(e) => setDiskonSemua(e.target.value)} placeholder="10+5" style={{ width: 100 }} /></label>
               <span className="kecil">Baris kuning = harga berubah. Cek ulang angka hasil AI sebelum menyimpan.</span>
@@ -272,9 +332,10 @@ export default function ImporPricelist() {
                         <td style={{ minWidth: 200 }}>
                           {b ? (
                             <div className="baris" style={{ flexWrap: "nowrap" }}>
+                              {it.ai && <span className={`lencana ${it.ai.yakin === "tinggi" ? "ada" : it.ai.yakin === "sedang" ? "baru" : "belum"}`} title={it.ai.alasan}>AI · {it.ai.yakin}</span>}
                               {b.kode_accurate ? <b className="kecil">{b.kode_accurate}</b> : <span className="lencana belum">tanpa kode</span>}
                               {normalNama(b.nama) !== normalNama(it.nama) && <span className="kecil">{b.nama}</span>}
-                              <button className="tautan kecil" onClick={() => ubah(i, "pasangan", null)}>lepas</button>
+                              <button className="tautan kecil" onClick={() => setItems(items.map((x, j) => (j === i ? { ...x, pasangan: null, ai: undefined } : x)))}>lepas</button>
                             </div>
                           ) : (
                             <>
