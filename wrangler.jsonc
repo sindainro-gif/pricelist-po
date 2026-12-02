@@ -1,0 +1,10 @@
+// Cloudflare Workers: menyajikan hasil build Vite (folder dist) sebagai situs statis.
+{
+  "name": "pricelist-po",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./dist",
+    // halaman seperti /barang atau /po/12 diarahkan ke index.html (React Router)
+    "not_found_handling": "single-page-application"
+  }
+}
