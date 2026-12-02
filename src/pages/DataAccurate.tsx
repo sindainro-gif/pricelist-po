@@ -222,6 +222,17 @@ export default function DataAccurate() {
     setProses(false);
   }
 
+  /** Hapus satu upload beserta barisnya. Master barang yang sudah terbentuk tidak ikut terhapus. */
+  async function hapusUpload(r: { id: number; database_accurate: string; jenis: Jenis; nama_file: string | null }) {
+    const ket = r.jenis === "barang"
+      ? "\n\nPabrik dan barang yang sudah masuk master TIDAK ikut terhapus."
+      : "\n\nSaran PO akan memakai upload sebelumnya (kalau ada).";
+    if (!confirm(`Hapus upload "${JENIS[r.jenis].judul}" database ${r.database_accurate} (${r.nama_file ?? "-"})?${ket}`)) return;
+    const { error } = await supabase.from("accurate_upload").delete().eq("id", r.id);
+    setPesan(error ? { ok: false, teks: error.message } : { ok: true, teks: "Upload dihapus." });
+    muatRiwayat();
+  }
+
   const J = JENIS[jenis];
   return (
     <>
@@ -276,12 +287,13 @@ export default function DataAccurate() {
       <div className="kartu gulir">
         <h3>Riwayat upload</h3>
         <table>
-          <thead><tr><th>Waktu</th><th>Database</th><th>Jenis</th><th>File</th><th className="angka">Baris</th></tr></thead>
+          <thead><tr><th>Waktu</th><th>Database</th><th>Jenis</th><th>File</th><th className="angka">Baris</th><th></th></tr></thead>
           <tbody>
             {riwayat.map((r) => (
               <tr key={r.id}>
                 <td>{fmtTanggal(r.created_at)} {new Date(r.created_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</td>
                 <td>{r.database_accurate}</td><td>{JENIS[r.jenis as Jenis].judul}</td><td>{r.nama_file}</td><td className="angka">{r.jumlah_baris}</td>
+                <td><button className="tautan" onClick={() => hapusUpload(r)}>Hapus</button></td>
               </tr>
             ))}
           </tbody>

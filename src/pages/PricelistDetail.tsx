@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase, type Pricelist } from "../lib/supabase";
 import { fmtRp, fmtTanggal, hargaNet } from "../lib/util";
 
@@ -13,6 +13,7 @@ interface Baris {
 
 export default function PricelistDetail() {
   const { id } = useParams();
+  const nav = useNavigate();
   const [pl, setPl] = useState<Pricelist | null>(null);
   const [baris, setBaris] = useState<Baris[]>([]);
   const [file, setFile] = useState<string | null>(null);
@@ -42,6 +43,16 @@ export default function PricelistDetail() {
     })();
   }, [id]);
 
+  /** Hapus pricelist + harganya + file asli. Barang di master dan PO yang sudah dibuat tidak berubah. */
+  async function hapus() {
+    if (!pl) return;
+    if (!confirm(`Hapus pricelist "${pl.nama}" beserta ${baris.length} harganya?\n\nBarang di master dan PO yang sudah dibuat tidak berubah. Harga akan kembali memakai pricelist sebelumnya.`)) return;
+    if (pl.file_path) await supabase.storage.from("pricelist").remove([pl.file_path]);
+    const { error } = await supabase.from("pricelist").delete().eq("id", pl.id);
+    if (error) { alert(error.message); return; }
+    nav("/pricelist");
+  }
+
   if (!pl) return <p>Memuat…</p>;
   return (
     <>
@@ -53,6 +64,7 @@ export default function PricelistDetail() {
         <div className="baris">
           {file && <a href={file} target="_blank" rel="noreferrer"><button className="kedua">Lihat file asli</button></a>}
           <Link to="/pricelist"><button className="kedua">Kembali</button></Link>
+          <button className="bahaya" onClick={hapus}>Hapus pricelist</button>
         </div>
       </div>
       <div className="kartu gulir">
