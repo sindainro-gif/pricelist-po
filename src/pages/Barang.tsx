@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ambilSemua, hargaBerlaku, kodeDi, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
+import { ambilSemua, DATABASES, hargaBerlaku, kodeDi, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { fmtHargaSatuan, fmtQty, fmtRp, hargaNet, hargaPerSatuan, potong } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
@@ -20,6 +20,9 @@ export default function BarangPage() {
 
   const filterPabrik = params.get("pabrik") ?? "";
   const filterStatus = params.get("status") ?? "";
+  const db = (params.get("db") ?? "pelangi") as DB;
+  type Tab = "accurate" | "pricelist" | "semua";
+  const tab = (params.get("tab") ?? "accurate") as Tab;
 
   const muat = async () => {
     const [p, b, h] = await Promise.all([
@@ -36,7 +39,22 @@ export default function BarangPage() {
 
   const pabrikMap = useMemo(() => new Map(pabrik.map((p) => [p.id, p])), [pabrik]);
 
+  // data barang Accurate database ini sudah pernah diambil (lewat Ambil stok)?
+  const adaDataDb = useMemo(() => [...stok.keys()].some((k) => k.startsWith(`${db}|`)), [stok, db]);
+  /** Barang ini ada di Accurate database terpilih (kode untuk database itu memang ada di Accurate). */
+  const diAccurate = (b: Barang) => {
+    const k = kodeDi(b, db);
+    if (!k) return false;
+    return adaDataDb ? stok.has(`${db}|${k}`) : b.status_accurate === "ada";
+  };
+  const dipakaiDiDb = (b: Barang) => (pabrikMap.get(b.pabrik_id)?.databases ?? []).includes(db);
+  const diTab = (b: Barang, t: Tab) => t === "semua" ? true
+    : t === "accurate" ? diAccurate(b)
+    : dipakaiDiDb(b) && harga.has(b.id) && !diAccurate(b);
+  const jumlahTab = (t: Tab) => barang.filter((b) => diTab(b, t) && (!filterPabrik || b.pabrik_id === Number(filterPabrik))).length;
+
   const tampil = barang.filter((b) =>
+    diTab(b, tab) &&
     (!filterPabrik || b.pabrik_id === Number(filterPabrik)) &&
     (!filterStatus || (filterStatus === "discontinue" ? !b.aktif : b.status_accurate === filterStatus)) &&
     (!cari || `${b.nama} ${b.kode_pabrik ?? ""} ${b.kode_accurate ?? ""}`.toLowerCase().includes(cari.toLowerCase())),
@@ -159,7 +177,23 @@ export default function BarangPage() {
     <>
       <div className="kepala">
         <div><h1>Barang & Kode Accurate</h1><p>Pasangkan barang pabrik dengan kode barang di Accurate. Barang tanpa kode bisa dibuatkan kode baru.</p></div>
+        <select value={db} onChange={(e) => set("db", e.target.value)}>
+          {DATABASES.map((d) => <option key={d} value={d}>{d}</option>)}
+        </select>
       </div>
+
+      <div className="kartu baris" style={{ flexWrap: "wrap" }}>
+        {([["accurate", `Ada di Accurate ${db}`], ["pricelist", `Di pricelist, tidak ada di Accurate ${db}`], ["semua", "Semua barang"]] as [Tab, string][]).map(([t, label]) => (
+          <button key={t} className={tab === t ? "" : "kedua"} onClick={() => set("tab", t === "accurate" ? "" : t)}>{label} ({jumlahTab(t)})</button>
+        ))}
+        {!adaDataDb && <span className="kecil">Data barang Accurate {db} belum diambil: klik Ambil stok di menu Upload Data Accurate supaya pemisahannya akurat.</span>}
+      </div>
+      {tab === "pricelist" && (
+        <p className="kecil" style={{ margin: "0 0 12px" }}>
+          Barang yang punya harga di pricelist tapi kodenya tidak ada di Accurate {db}. Pasangkan dengan barang berkode (Cocokkan dengan AI, pilih pabrik dulu),
+          isi kode Accurate yang benar, atau buat kode baru lalu impor lewat menu Ekspor Barang Baru.
+        </p>
+      )}
 
       <div className="kartu baris">
         <select value={filterPabrik} onChange={(e) => set("pabrik", e.target.value)}>
@@ -246,7 +280,7 @@ export default function BarangPage() {
                   <td className="angka">{fmtRp(h?.harga)}</td>
                   <td>{h?.diskon}</td>
                   <td className="kecil" style={{ maxWidth: 220 }}>{h?.keterangan}</td>
-                  <td className="angka kecil">{(pabrikMap.get(b.pabrik_id)?.databases ?? []).map((d) => {
+                  <td className="angka kecil">{(tab === "semua" ? pabrikMap.get(b.pabrik_id)?.databases ?? [] : [db]).map((d) => {
                     const st = stokColy(stok.get(`${d}|${kodeDi(b, d)}`));
                     return st == null ? null : <div key={d}>{d}: {fmtQty(st)}</div>;
                   })}</td>
@@ -259,6 +293,7 @@ export default function BarangPage() {
                     {Object.entries(b.kode_db ?? {}).map(([d, k]) => (
                       <div key={d} className="kecil" title="Kode di database ini berbeda dengan kode utama">{d}: {k ?? "tidak ada"}</div>
                     ))}
+                    {tab === "pricelist" && kodeDi(b, db) && <div className="kecil" style={{ color: "#b45309" }}>{kodeDi(b, db)} tidak ada di Accurate {db}</div>}
                   </td>
                   <td><span className={`lencana ${b.status_accurate}`}>{b.status_accurate}</span>
                     {!b.aktif && <div><span className="lencana belum">discontinue</span></div>}</td>
