@@ -40,6 +40,8 @@ export default function ImporPricelist() {
   const [nama, setNama] = useState("");
   const [berlaku, setBerlaku] = useState(hariIni());
   const [file, setFile] = useState<File | null>(null);
+  const [mode, setMode] = useState<"file" | "chat">("file");
+  const [teksChat, setTeksChat] = useState("");
   const [rows, setRows] = useState<unknown[][]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [diskonSemua, setDiskonSemua] = useState("");
@@ -56,7 +58,11 @@ export default function ImporPricelist() {
   useEffect(() => { supabase.from("pabrik").select("*").order("nama").then(({ data }) => setPabrik(data ?? [])); }, []);
 
   const pb = pabrik.find((p) => p.id === Number(pabrikId));
-  const jenis = file ? (file.type === "application/pdf" ? "pdf" : file.type.startsWith("image/") ? "foto" : "excel") : null;
+  const jenis = file ? (file.type === "application/pdf" ? "pdf" : file.type.startsWith("image/") ? "foto" : file.type === "text/plain" ? "chat" : "excel") : null;
+  /** Harga yang berlaku sekarang (per coly), untuk AI saat membaca chat perubahan harga. */
+  const daftarHarga = (b: Barang[], h: Map<number, HargaBerlaku>) => b.filter((x) => x.aktif)
+    .map((x) => { const hh = h.get(x.id); return [x.kode_pabrik ?? "-", x.nama, x.isi_per_coly ? `isi ${x.isi_per_coly} ${x.isi_satuan ?? ""}` : "isi ?",
+      hh ? `harga/coly ${hh.harga}${hh.diskon ? ` disc ${hh.diskon}` : ""}` : "belum ada harga"].join(" | "); }).join("\n");
 
   async function mulai() {
     if (!pb || !file) return;
@@ -93,7 +99,8 @@ export default function ImporPricelist() {
       }
       const baca = async (hal?: number) => {
         const { data, error } = await supabase.functions.invoke("baca-pricelist", {
-          body: { file_base64: base64, media_type: file.type, pabrik: pb.nama, ...(hal ? { halaman: hal, total_halaman: halaman } : {}) },
+          body: { file_base64: base64, media_type: file.type, pabrik: pb.nama, ...(hal ? { halaman: hal, total_halaman: halaman } : {}),
+            ...(jenis === "chat" ? { daftar_harga: daftarHarga(b, h) } : {}) },
         });
         if (error) {
           let pesan = error.message;
@@ -328,7 +335,7 @@ export default function ImporPricelist() {
 
   return (
     <>
-      <div className="kepala"><div><h1>Impor pricelist</h1><p>Excel, CSV, PDF, atau foto. PDF dan foto dibaca otomatis oleh AI, lalu Anda cek sebelum disimpan.</p></div></div>
+      <div className="kepala"><div><h1>Impor pricelist</h1><p>Excel, CSV, PDF, foto, atau teks chat dari pabrik. PDF, foto, dan chat dibaca otomatis oleh AI, lalu Anda cek sebelum disimpan.</p></div></div>
       {galat && <div className="galat" style={{ marginBottom: 12 }}>{galat}</div>}
 
       <div className="kartu">
@@ -341,11 +348,26 @@ export default function ImporPricelist() {
           </label>
           <label>Berlaku dari *<input type="date" value={berlaku} onChange={(e) => setBerlaku(e.target.value)} /></label>
           <label>Nama pricelist<input value={nama} onChange={(e) => setNama(e.target.value)} placeholder={pb ? `${pb.nama} ${berlaku}` : ""} /></label>
-          <label>File *
+          <label>Sumber
+            <select value={mode} disabled={langkah !== "pilih"} onChange={(e) => { setMode(e.target.value as "file" | "chat"); setFile(null); setTeksChat(""); }}>
+              <option value="file">File (Excel, PDF, foto)</option>
+              <option value="chat">Tempel teks chat</option>
+            </select>
+          </label>
+          {mode === "file" && <label>File *
             <input type="file" disabled={langkah !== "pilih"} accept=".xlsx,.xls,.csv,.pdf,image/*"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          </label>
+          </label>}
         </div>
+        {mode === "chat" && (
+          <label className="blok">Teks chat dari pabrik *
+            <textarea rows={8} disabled={langkah !== "pilih"} value={teksChat}
+              placeholder={"Tempel pesan WhatsApp dari pabrik, contoh:\nMulai 15 Des harga naik:\nBK-140 jadi 38rb/lusin\nBotol Pajero 42.000/lusin\nSemua toples naik 5%"}
+              onChange={(e) => { setTeksChat(e.target.value); setFile(e.target.value.trim() ? new File([e.target.value], `chat-${berlaku}.txt`, { type: "text/plain" }) : null); }} />
+            <span className="kecil">Hanya barang yang disebut di chat yang harganya diperbarui. Barang lain tetap memakai harga lama.
+              Tanggal "Berlaku dari" isi sesuai tanggal mulai harga baru.</span>
+          </label>
+        )}
         {langkah === "pilih" && <button disabled={!pb || !file || proses} onClick={mulai}>{jenis === "excel" ? "Baca file" : "Baca dengan AI"}</button>}
         {langkah !== "pilih" && <button className="kedua" onClick={() => { setLangkah("pilih"); setItems([]); }}>Ulangi</button>}
       </div>

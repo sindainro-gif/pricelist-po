@@ -1,4 +1,4 @@
-// Membaca pricelist pabrik (PDF atau foto) dengan Claude dan mengembalikan baris barang.
+// Membaca pricelist pabrik (PDF, foto, atau teks chat) dengan Claude dan mengembalikan baris barang.
 // Secret yang dibutuhkan: ANTHROPIC_API_KEY (supabase secrets set ANTHROPIC_API_KEY=...)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import Anthropic from "npm:@anthropic-ai/sdk@1.9.0";
@@ -53,24 +53,41 @@ Aturan:
 - Kalau harga tertulis per pcs sedangkan isi per coly dalam lusin, ubah ke harga per lusin (harga pcs × 12) dan isi harga_per "isi".
 - Kalau ada angka yang tidak terbaca jelas, tetap isi tebakan terbaik dan sebutkan di catatan.`;
 
+const PROMPT_CHAT = `Di atas adalah pesan chat dari pabrik {PABRIK} tentang harga (perubahan harga, harga baru, promo, atau diskon).
+
+Aturan tambahan untuk chat (mengalahkan aturan "ambil semua barang" di atas):
+- Ambil HANYA barang yang harganya disebut atau berubah menurut pesan. Barang yang tidak disinggung jangan dimasukkan.
+- Kalau pesan menyebut perubahan untuk banyak barang sekaligus (mis. "semua naik 5%", "seri Monza naik 2rb/lusin"), hitung harga baru tiap barang yang terkena dari DAFTAR HARGA SEKARANG, dan masukkan semua barang itu.
+- Cocokkan barang dengan DAFTAR HARGA SEKARANG lewat kode atau nama; pakai kode_pabrik, nama, dan isi per coly dari daftar itu.
+- Harga di DAFTAR HARGA SEKARANG adalah harga per coly. Kalau pesan menyebut harga per lusin/pcs/set, isi harga_per "isi" dan isi_per_coly dari daftar (harga pcs ubah dulu ke per lusin kalau isi dalam lusin).
+- Harga di chat umumnya PER LUSIN. Kalau satuan tidak disebut, anggap per lusin (kecuali jelas per coly/dus/karton atau per pcs).
+- Hasil harga_per "isi" berarti harga per satuan isi barang itu: kalau isi per coly dalam lusin, harga = harga per lusin; kalau isi dalam pcs, harga = harga per lusin ÷ 12; kalau isi dalam set, pakai harga per set.
+- Singkatan "rb"/"k" berarti ribu (38rb = 38000, 38k = 38000); "/lsn", "/dz", "/lusin" berarti per lusin.
+- Kalau diskon di daftar ada dan pesan tidak mengubahnya, isi diskon yang sama seperti di daftar.
+- Tulis di catatan hal yang tidak jelas, mis. barang yang disebut tapi tidak ada di daftar.`;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
-    const { file_base64, media_type, pabrik, halaman, total_halaman } = await req.json();
+    const { file_base64, media_type, pabrik, halaman, total_halaman, daftar_harga } = await req.json();
     if (!file_base64 || !media_type) {
       return json({ error: "file_base64 dan media_type wajib diisi" }, 400);
     }
 
     const isPdf = media_type === "application/pdf";
     const isImage = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(media_type);
-    if (!isPdf && !isImage) return json({ error: `Format ${media_type} belum didukung` }, 400);
+    const isChat = media_type === "text/plain";
+    if (!isPdf && !isImage && !isChat) return json({ error: `Format ${media_type} belum didukung` }, 400);
 
     if (!Deno.env.get("ANTHROPIC_API_KEY")) {
       return json({ error: "API key Anthropic belum diisi. Tambahkan secret ANTHROPIC_API_KEY di Supabase (Edge Functions > Secrets)." }, 500);
     }
     const client = new Anthropic(); // membaca ANTHROPIC_API_KEY dari secret
-    const fileBlock = isPdf
+    const teksChat = isChat ? new TextDecoder().decode(Uint8Array.from(atob(file_base64), (c) => c.charCodeAt(0))) : "";
+    const fileBlock = isChat
+      ? { type: "text" as const, text: `<pesan_chat>\n${teksChat}\n</pesan_chat>\n\n<daftar_harga_sekarang>\n${daftar_harga || "(kosong)"}\n</daftar_harga_sekarang>` }
+      : isPdf
       ? { type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data: file_base64 } }
       : { type: "image" as const, source: { type: "base64" as const, media_type, data: file_base64 } };
 
@@ -85,7 +102,8 @@ Deno.serve(async (req) => {
       },
       messages: [{
         role: "user",
-        content: [fileBlock, { type: "text", text: PROMPT.replace("{PABRIK}", pabrik || "ini") + (halaman
+        content: [fileBlock, { type: "text", text: PROMPT.replace("{PABRIK}", pabrik || "ini") +
+          (isChat ? "\n\n" + PROMPT_CHAT.replace("{PABRIK}", pabrik || "ini") : "") + (halaman
           ? `\n\nPENTING: dokumen ini ${total_halaman} halaman dan dibaca per halaman. Ambil HANYA barang yang tercantum di halaman ${halaman}. ` +
             `Promo, diskon, dan tanggal berlaku boleh diambil dari halaman mana pun. Kalau halaman ${halaman} tidak berisi barang, kembalikan baris kosong.`
           : "") }],
