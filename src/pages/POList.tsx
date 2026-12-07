@@ -42,7 +42,7 @@ export default function POList() {
     const kosong = daftar.filter((p) => pilih.has(p.id) && !p.po_detail.length);
     if (kosong.length) { setPesan(`PO tanpa barang tidak bisa diekspor: ${kosong.map((p) => p.nomor).join(", ")}`); return; }
     const m = await periksaPO(ids);
-    if (m.kosongKode.length || m.tanpaPemasok.length || m.barangBaru.length) { setMasalah(m); return; }
+    if (m.kosongKode.length || m.tanpaPemasok.length || m.barangBaru.length || m.dilewati.length) { setMasalah(m); return; }
     await jalankanEkspor(ids);
   }
 
@@ -103,6 +103,26 @@ export default function POList() {
                 <button className="kedua" onClick={() => eksporBarangBaru(masalah.barangBaru.map((b) => b.id))}>1. Unduh file Barang Baru</button>
                 {!masalah.kosongKode.length && !masalah.tanpaPemasok.length && <button onClick={() => jalankanEkspor([...pilih])}>2. Unduh file PO</button>}
               </div>
+            </div>
+          )}
+          {masalah.dilewati.length > 0 && (
+            <div className="peringatan" style={{ marginBottom: 8 }}>
+              <b>{masalah.dilewati.length} barang tidak akan dimasukkan ke file</b> karena non-aktif atau tidak ada di Accurate.
+              Kalau barang ini masih mau dipesan: aktifkan / buat dulu di Accurate, klik <b>Ambil stok</b> di menu{" "}
+              <Link to="/accurate">Upload Data Accurate</Link>, lalu ekspor lagi.
+              <div className="gulir" style={{ marginTop: 8 }}>
+                <table>
+                  <thead><tr><th>PO</th><th>Barang</th><th>Kode</th><th>Masalah</th></tr></thead>
+                  <tbody>
+                    {masalah.dilewati.map((x, i) => (
+                      <tr key={i}><td>{x.po}</td><td>{x.nama}</td><td>{x.kode ?? "-"}</td>
+                        <td><span className="lencana belum">{x.alasan} di {x.database}</span></td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {!masalah.kosongKode.length && !masalah.tanpaPemasok.length && !masalah.barangBaru.length &&
+                <button style={{ marginTop: 8 }} onClick={() => jalankanEkspor([...pilih])}>Ekspor tanpa barang ini</button>}
             </div>
           )}
           <button className="tautan" onClick={() => setMasalah(null)}>Tutup</button>

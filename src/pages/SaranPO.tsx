@@ -320,6 +320,33 @@ export default function SaranPO() {
         </div>
       )}
 
+      {(() => {
+        const bermasalah = baris.filter((b) => b.barang && masalahAccurate(b.barang));
+        if (!bermasalah.length) return null;
+        return (
+          <div className="kartu peringatan">
+            <h3>{bermasalah.length} barang tidak bisa masuk PO</h3>
+            <p className="kecil">Barang ini ada di SO, tapi non-aktif atau tidak ada di Accurate database tempat PO dibuat, jadi tidak dicentang.
+              Kalau masih mau dipesan: aktifkan / buat barangnya di Accurate, lalu klik <b>Ambil stok</b> di menu{" "}
+              <Link to="/accurate">Upload Data Accurate</Link> dan muat ulang halaman ini.</p>
+            <div className="gulir">
+              <table>
+                <thead><tr><th>Kode SO</th><th>Barang</th><th>Pabrik</th><th className="angka">Kurang</th><th>Masalah</th></tr></thead>
+                <tbody>
+                  {bermasalah.map((b) => (
+                    <tr key={b.kode}><td>{b.kode}</td><td>{b.barang!.nama}</td>
+                      <td>{pabrik.find((p) => p.id === b.barang!.pabrik_id)?.nama}</td>
+                      <td className="angka">{fmtQty(b.kurang)}</td>
+                      <td><span className="lencana belum">{masalahAccurate(b.barang!)} di {dbPO(b.barang!)}</span>
+                        {kodeDi(b.barang!, dbPO(b.barang!)) && <span className="kecil"> ({kodeDi(b.barang!, dbPO(b.barang!))})</span>}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
       {[...perPabrik.entries()].map(([pid, daftar]) => {
         const p = pabrik.find((x) => x.id === pid);
         if (!p) return null; // data database sebelumnya, sedang dihitung ulang

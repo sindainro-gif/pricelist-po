@@ -13,7 +13,27 @@ export function namaAccurate(nama: string, pabrik: string): string {
   return nama.toLowerCase().endsWith(pabrik.toLowerCase()) ? nama : `${nama} ${pabrik}`;
 }
 
-export interface MasalahEkspor { kosongKode: string[]; barangBaru: Barang[]; tanpaPemasok: string[] }
+/** Barang yang tidak bisa diimpor karena non-aktif atau tidak ada di database Accurate PO-nya. */
+export interface BarangDilewati { po: string; nama: string; kode: string | null; alasan: "non-aktif" | "tidak ada"; database: string }
+
+export interface MasalahEkspor { kosongKode: string[]; barangBaru: Barang[]; tanpaPemasok: string[]; dilewati: BarangDilewati[] }
+
+/** Pemeriksa barang terhadap data barang Accurate terakhir (diambil lewat Ambil stok). */
+async function pemeriksaAccurate() {
+  const acc = await ambilSemua<{ database_accurate: string; kode: string; nonaktif: boolean }>((a, z) =>
+    supabase.from("stok_accurate").select("database_accurate, kode, nonaktif").range(a, z));
+  const status = new Map(acc.map((s) => [`${s.database_accurate}|${s.kode}`, s.nonaktif]));
+  const dbAdaData = new Set(acc.map((s) => s.database_accurate));
+  /** null = bisa diimpor */
+  return (b: any, db: string): "non-aktif" | "tidak ada" | null => {
+    if (!b.kode_accurate || b.status_accurate === "baru") return null; // kode baru diimpor lewat file Barang Baru
+    const k = kodeDi(b, db);
+    if (!k) return "tidak ada";
+    if (!dbAdaData.has(db)) return null; // data barang database ini belum pernah diambil
+    const nonaktif = status.get(`${db}|${k}`);
+    return nonaktif === undefined ? "tidak ada" : nonaktif ? "non-aktif" : null;
+  };
+}
 
 /** Periksa PO sebelum ekspor: semua barang harus punya kode, pabrik harus punya kode pemasok. */
 export async function periksaPO(poIds: number[]): Promise<MasalahEkspor> {
@@ -21,14 +41,18 @@ export async function periksaPO(poIds: number[]): Promise<MasalahEkspor> {
   const kosongKode: string[] = [];
   const baru = new Map<number, Barang>();
   const tanpaPemasok: string[] = [];
+  const dilewati: BarangDilewati[] = [];
+  const periksa = await pemeriksaAccurate();
   for (const po of pos) {
     if (!po.pabrik.kode_pemasok?.[po.database_accurate]) tanpaPemasok.push(`${po.pabrik.nama} (${po.database_accurate})`);
     for (const d of po.po_detail) {
+      const alasan = periksa(d.barang, po.database_accurate);
+      if (alasan) dilewati.push({ po: po.nomor, nama: d.barang.nama, kode: kodeDi(d.barang, po.database_accurate) ?? d.barang.kode_accurate, alasan, database: po.database_accurate });
       if (!d.barang.kode_accurate) kosongKode.push(`${po.nomor}: ${d.barang.nama}`);
       else if (d.barang.status_accurate === "baru") baru.set(d.barang.id, d.barang);
     }
   }
-  return { kosongKode, barangBaru: [...baru.values()], tanpaPemasok: [...new Set(tanpaPemasok)] };
+  return { kosongKode, barangBaru: [...baru.values()], tanpaPemasok: [...new Set(tanpaPemasok)], dilewati };
 }
 
 /** Diskon bertingkat ("15+8") menjadi satu persentase efektif (21.8), karena template Accurate hanya menerima satu angka. */
@@ -47,15 +71,7 @@ export interface Gudang { nama: string; alamat: string; metode?: string }
 export async function eksporPO(poIds: number[]): Promise<string[]> {
   const gudang = (await pengaturan<Record<string, Gudang>>("gudang")) ?? {};
   // barang non-aktif atau tidak ada di Accurate ditolak saat impor, jadi tidak dimasukkan ke file
-  const acc = await ambilSemua<{ database_accurate: string; kode: string; nonaktif: boolean }>((a, z) =>
-    supabase.from("stok_accurate").select("database_accurate, kode, nonaktif").range(a, z));
-  const aktifDiAcc = new Set(acc.filter((s) => !s.nonaktif).map((s) => `${s.database_accurate}|${s.kode}`));
-  const dbAdaData = new Set(acc.map((s) => s.database_accurate));
-  const bisaDiimpor = (b: any, db: string) => {
-    if (b.status_accurate === "baru") return true; // kode baru diimpor ke Accurate lewat file Barang Baru
-    const k = kodeDi(b, db);
-    return !!k && (!dbAdaData.has(db) || aktifDiAcc.has(`${db}|${k}`));
-  };
+  const periksa = await pemeriksaAccurate();
   const dilewati: string[] = [];
   const pos = cek(await supabase.from("po")
     .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, kode_db, status_accurate, nama), po_sumber(so_nomor))")
@@ -67,7 +83,7 @@ export async function eksporPO(poIds: number[]): Promise<string[]> {
     const g: Gudang = gudang[po.database_accurate] ?? { nama: "", alamat: "" };
     if (!g.alamat?.trim()) throw new Error(`Alamat kirim untuk database ${po.database_accurate} belum diisi. Isi di menu Pengaturan.`);
     const detail = [...po.po_detail].sort((a: any, b: any) => a.id - b.id).filter((d: any) => {
-      const ok = bisaDiimpor(d.barang, po.database_accurate);
+      const ok = !periksa(d.barang, po.database_accurate);
       if (!ok) dilewati.push(`${po.nomor}: ${d.barang.nama}`);
       return ok;
     });
