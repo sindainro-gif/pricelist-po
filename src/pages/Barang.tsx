@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ambilSemua, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
-import { fmtRp, hargaNet } from "../lib/util";
+import { fmtQty, fmtRp, hargaNet } from "../lib/util";
+import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 export default function BarangPage() {
   const [params, setParams] = useSearchParams();
   const [pabrik, setPabrik] = useState<Pabrik[]>([]);
   const [barang, setBarang] = useState<Barang[]>([]);
   const [harga, setHarga] = useState<Map<number, HargaBerlaku>>(new Map());
+  const [stok, setStok] = useState<Map<string, Stok>>(new Map());
   const [cari, setCari] = useState("");
   const [edit, setEdit] = useState<Record<number, Partial<Barang>>>({});
   const [pesan, setPesan] = useState("");
@@ -22,6 +24,7 @@ export default function BarangPage() {
       ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").order("nama").range(a, z)),
       hargaBerlaku(),
     ]);
+    bacaStok().then(setStok).catch(() => setStok(new Map()));
     setPabrik(p.data ?? []);
     setBarang(b);
     setHarga(h);
@@ -109,7 +112,7 @@ export default function BarangPage() {
       <div className="kartu gulir">
         <table>
           <thead>
-            <tr><th>Pabrik</th><th>Kode pabrik</th><th>Nama</th><th>Isi / coly</th><th className="angka">Harga</th><th>Diskon</th><th>Promo</th>
+            <tr><th>Pabrik</th><th>Kode pabrik</th><th>Nama</th><th>Isi / coly</th><th className="angka">Harga</th><th>Diskon</th><th>Promo</th><th className="angka" title="Stok bisa dijual di Accurate, coly">Stok</th>
               <th className="angka">Net</th><th>Kode Accurate</th><th>Status</th><th></th></tr>
           </thead>
           <tbody>
@@ -133,6 +136,10 @@ export default function BarangPage() {
                   <td className="angka">{fmtRp(h?.harga)}</td>
                   <td>{h?.diskon}</td>
                   <td className="kecil" style={{ maxWidth: 220 }}>{h?.keterangan}</td>
+                  <td className="angka kecil">{(pabrikMap.get(b.pabrik_id)?.databases ?? []).map((d) => {
+                    const st = stokColy(stok.get(`${d}|${b.kode_accurate}`));
+                    return st == null ? null : <div key={d}>{d}: {fmtQty(st)}</div>;
+                  })}</td>
                   <td className="angka">{h ? fmtRp(hargaNet(h.harga, h.diskon)) : "-"}</td>
                   <td style={{ width: 120 }}>
                     <input value={(e.kode_accurate ?? b.kode_accurate ?? "") as string}
@@ -146,7 +153,7 @@ export default function BarangPage() {
                 </tr>
               );
             })}
-            {tampil.length === 0 && <tr><td colSpan={11} className="kecil">Tidak ada barang. Barang masuk otomatis saat pricelist diimpor.</td></tr>}
+            {tampil.length === 0 && <tr><td colSpan={12} className="kecil">Tidak ada barang. Barang masuk otomatis saat pricelist diimpor.</td></tr>}
           </tbody>
         </table>
       </div>

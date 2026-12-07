@@ -1,0 +1,53 @@
+import { ambilSemua, supabase, type DB } from "./supabase";
+
+export interface Stok {
+  database_accurate: DB;
+  kode: string;
+  tersedia: number;
+  rasio: number | null;
+  satuan_dasar: string | null;
+  satuan_besar: string | null;
+  diambil_at: string;
+}
+
+/** Stok bisa dijual dalam satuan besar (Coly). Tanpa rasio, pakai satuan dasar apa adanya. */
+export const stokColy = (s: Stok | undefined) => (s ? (s.rasio ? s.tersedia / s.rasio : s.tersedia) : null);
+
+/** Stok tersimpan, dengan kunci "database|KODE". */
+export async function bacaStok(db?: DB): Promise<Map<string, Stok>> {
+  const rows = await ambilSemua<Stok>((a, z) => {
+    let q = supabase.from("stok_accurate").select("database_accurate, kode, tersedia, rasio, satuan_dasar, satuan_besar, diambil_at");
+    if (db) q = q.eq("database_accurate", db);
+    return q.range(a, z);
+  });
+  return new Map(rows.map((r) => [`${r.database_accurate}|${r.kode}`, { ...r, tersedia: Number(r.tersedia), rasio: r.rasio == null ? null : Number(r.rasio) }]));
+}
+
+/** Waktu ambil stok terakhir per database. */
+export async function waktuStok(): Promise<Partial<Record<DB, { waktu: string; jumlah: number }>>> {
+  const hasil: Partial<Record<DB, { waktu: string; jumlah: number }>> = {};
+  for (const db of ["pelangi", "persada", "ppm"] as DB[]) {
+    const { data, count } = await supabase.from("stok_accurate").select("diambil_at", { count: "exact" })
+      .eq("database_accurate", db).order("diambil_at", { ascending: false }).limit(1);
+    if (data?.[0]) hasil[db] = { waktu: data[0].diambil_at, jumlah: count ?? 0 };
+  }
+  return hasil;
+}
+
+/** Ambil stok semua barang satu database dari Accurate lewat fungsi server (dipanggil berulang sampai selesai). */
+export async function ambilStokAccurate(db: DB, progres: (teks: string) => void): Promise<number> {
+  let halaman = 1;
+  let mulai: string | undefined;
+  for (;;) {
+    const { data, error } = await supabase.functions.invoke("stok-accurate", { body: { database: db, halaman, mulai } });
+    if (error) {
+      let pesan = error.message;
+      try { pesan = (await (error as any).context.json()).error ?? pesan; } catch { /* biarkan */ }
+      throw new Error(pesan);
+    }
+    if (data.selesai) return data.tersimpan;
+    progres(`Mengambil stok ${db}… halaman ${data.lanjut_dari - 1} dari ${data.jumlah_halaman}`);
+    halaman = data.lanjut_dari;
+    mulai = data.mulai;
+  }
+}

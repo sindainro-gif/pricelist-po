@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import PemetaanKolom, { type Field } from "../components/PemetaanKolom";
 import { ambilSemua, cek, DATABASES, supabase, type Barang, type DB, type Pabrik } from "../lib/supabase";
 import { bacaSheet, fmtTanggal, keAngka, keTanggal, normalNama, potong } from "../lib/util";
+import { ambilStokAccurate, waktuStok } from "../lib/stok";
 
 type Jenis = "so" | "po" | "barang";
 
@@ -88,6 +89,26 @@ export default function DataAccurate() {
     supabase.from("accurate_upload").select("*").order("created_at", { ascending: false }).limit(20)
       .then(({ data }) => setRiwayat(data ?? []));
   useEffect(() => { muatRiwayat(); }, []);
+
+  // stok langsung dari API Accurate
+  const [infoStok, setInfoStok] = useState<Awaited<ReturnType<typeof waktuStok>>>({});
+  const [prosesStok, setProsesStok] = useState<{ db: DB; teks: string } | null>(null);
+  const [pesanStok, setPesanStok] = useState<{ ok: boolean; teks: string } | null>(null);
+  const muatInfoStok = () => waktuStok().then(setInfoStok);
+  useEffect(() => { muatInfoStok(); }, []);
+
+  async function ambilStok(d: DB) {
+    setPesanStok(null);
+    setProsesStok({ db: d, teks: `Menghubungi Accurate ${d}…` });
+    try {
+      const n = await ambilStokAccurate(d, (teks) => setProsesStok({ db: d, teks }));
+      setPesanStok({ ok: true, teks: `Stok ${n} barang dari Accurate ${d} tersimpan.` });
+    } catch (e: any) {
+      setPesanStok({ ok: false, teks: `Gagal mengambil stok ${d}: ${e.message}` });
+    }
+    setProsesStok(null);
+    muatInfoStok();
+  }
 
   async function baca() {
     if (!file) return;
@@ -316,6 +337,28 @@ export default function DataAccurate() {
           </button>
         </div>
       )}
+
+      <div className="kartu">
+        <h3>Stok dari Accurate (langsung lewat API)</h3>
+        <p className="kecil">Stok bisa dijual semua barang diambil langsung dari Accurate, tanpa export Excel. Tampil dalam coly di Saran PO, PO, dan Barang.</p>
+        <table>
+          <thead><tr><th>Database</th><th>Terakhir diambil</th><th className="angka">Barang</th><th></th></tr></thead>
+          <tbody>
+            {DATABASES.map((d) => (
+              <tr key={d}>
+                <td>{d}</td>
+                <td>{infoStok[d] ? `${fmtTanggal(infoStok[d]!.waktu)} ${new Date(infoStok[d]!.waktu).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}` : <span className="kecil">belum pernah</span>}</td>
+                <td className="angka">{infoStok[d]?.jumlah ?? "-"}</td>
+                <td>
+                  {prosesStok?.db === d ? <span className="kecil">{prosesStok.teks}</span>
+                    : <button className="kedua kecil" disabled={!!prosesStok} onClick={() => ambilStok(d)}>Ambil stok sekarang</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {pesanStok && <div className={pesanStok.ok ? "sukses" : "galat"} style={{ marginTop: 10 }}>{pesanStok.teks}</div>}
+      </div>
 
       <div className="kartu gulir">
         <h3>Riwayat upload</h3>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik, type PO, type PODetail, type POSumber } from "../lib/supabase";
 import { fmtQty, fmtRp, fmtTanggal, hargaNet } from "../lib/util";
+import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 type Baris = PODetail & { sumber: POSumber[] };
 
@@ -13,6 +14,7 @@ export default function POEdit() {
   const [barang, setBarang] = useState<Barang[]>([]);
   const [harga, setHarga] = useState<Map<number, HargaBerlaku>>(new Map());
   const [baris, setBaris] = useState<Baris[]>([]);
+  const [stok, setStok] = useState<Map<string, Stok>>(new Map());
   const [cari, setCari] = useState("");
   const [berubah, setBerubah] = useState(false);
   const [pesan, setPesan] = useState<{ ok: boolean; teks: string } | null>(null);
@@ -29,6 +31,7 @@ export default function POEdit() {
     setPabrik(pb.data);
     setBarang(b);
     setHarga(h);
+    bacaStok(p.database_accurate).then(setStok).catch(() => setStok(new Map()));
     setBaris((d.data ?? []).map((x: any) => ({ ...x, qty: Number(x.qty), harga: Number(x.harga), sumber: x.po_sumber })));
     setBerubah(false);
   }
@@ -145,7 +148,8 @@ export default function POEdit() {
                     <td>{br?.kode_accurate ?? <span className="lencana belum">tanpa kode</span>}</td>
                     <td>{br?.nama}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}
                       {harga.get(b.barang_id)?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {harga.get(b.barang_id)!.keterangan}</div>}</td>
-                    <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}</td>
+                    <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}
+                      {(() => { const st = stokColy(stok.get(`${po.database_accurate}|${br?.kode_accurate}`)); return st == null ? null : <div className="kecil">stok {fmtQty(st)}</div>; })()}</td>
                     <td style={{ width: 120 }}>{bisaUbah ? <input type="number" value={b.harga} onChange={(e) => ubah(i, { harga: Number(e.target.value) })} /> : fmtRp(b.harga)}
                       {beda && <div className="kecil">pricelist {fmtRp(b.harga_pricelist)}</div>}</td>
                     <td style={{ width: 90 }}>{bisaUbah ? <input value={b.diskon} onChange={(e) => ubah(i, { diskon: e.target.value })} /> : b.diskon}</td>

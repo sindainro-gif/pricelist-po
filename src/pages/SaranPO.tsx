@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { ambilSemua, cek, DATABASES, hargaBerlaku, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
 import { fmtQty, fmtRp, fmtTanggal, hargaNet, hariIni } from "../lib/util";
+import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 interface Upload { id: number; created_at: string; jenis: string }
 interface Baris extends SaranBarang { barang: Barang | null; pilih: boolean; qty: number }
@@ -18,8 +19,10 @@ export default function SaranPO() {
   const [memuat, setMemuat] = useState(false);
   const [proses, setProses] = useState(false);
   const [galat, setGalat] = useState("");
+  const [stok, setStok] = useState<Map<string, Stok>>(new Map());
+  const [kurangiStok, setKurangiStok] = useState(false);
 
-  useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db]);
+  useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db, kurangiStok]);
 
   async function muat() {
     setMemuat(true);
@@ -44,6 +47,9 @@ export default function SaranPO() {
         hargaBerlaku(),
       ]);
       setHarga(h);
+      const st = await bacaStok(db);
+      setStok(st);
+      const stokPerKode = new Map([...st.values()].map((x) => [x.kode, stokColy(x) ?? 0]));
 
       const poAcc = new Map<string, number>();
       for (const r of poAccRows) poAcc.set(r.kode_barang, (poAcc.get(r.kode_barang) ?? 0) + (r.qty ?? 0));
@@ -65,7 +71,7 @@ export default function SaranPO() {
       }
 
       const perKode = new Map(barang.filter((b) => b.kode_accurate).map((b) => [b.kode_accurate!, b]));
-      const saran = hitungSaran(so.map((s) => ({ ...s, nomor: s.nomor ?? "", qty: Number(s.qty) })), poAcc, lokal);
+      const saran = hitungSaran(so.map((s) => ({ ...s, nomor: s.nomor ?? "", qty: Number(s.qty) })), poAcc, lokal, kurangiStok ? stokPerKode : undefined);
       setBaris(saran.filter((s) => s.kurang > 0).map((s) => ({ ...s, barang: perKode.get(s.kode) ?? null, pilih: perKode.has(s.kode), qty: s.kurang })));
     } catch (e: any) {
       setGalat(e.message);
@@ -130,6 +136,9 @@ export default function SaranPO() {
         <div><h1>Saran PO</h1><p>Qty PO = SO belum terpenuhi − PO yang masih berjalan. Satu draft PO per pabrik, menggabungkan semua SO.</p></div>
         <div className="baris">
           <select value={db} onChange={(e) => setDb(e.target.value as DB)}>{DATABASES.map((d) => <option key={d}>{d}</option>)}</select>
+          <label className="baris kecil" title="Stok bisa dijual di Accurate (coly utuh) ikut menutup SO">
+            <input type="checkbox" checked={kurangiStok} onChange={(e) => setKurangiStok(e.target.checked)} /> Kurangi dengan stok Accurate
+          </label>
           <button className="kedua" onClick={muat}>Hitung ulang</button>
         </div>
       </div>
@@ -173,7 +182,7 @@ export default function SaranPO() {
               <b>Total {fmtRp(total)}</b>
             </div>
             <table>
-              <thead><tr><th></th><th>Kode</th><th>Nama</th><th className="angka">SO</th><th className="angka">PO jalan</th>
+              <thead><tr><th></th><th>Kode</th><th>Nama</th><th className="angka">SO</th><th className="angka">PO jalan</th><th className="angka" title="Stok bisa dijual di Accurate (coly)">Stok</th>
                 <th className="angka">Kurang</th><th className="angka">Qty PO</th><th className="angka">Harga net</th><th className="angka">Subtotal</th><th>SO / pelanggan</th></tr></thead>
               <tbody>
                 {daftar.map((b) => {
@@ -188,6 +197,7 @@ export default function SaranPO() {
                           {h?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {h.keterangan}</div>}</td>
                         <td className="angka">{fmtQty(b.total_so)}</td>
                         <td className="angka">{fmtQty(b.po_accurate + b.po_lokal)}</td>
+                        <td className="angka">{(() => { const st = stokColy(stok.get(`${db}|${b.kode}`)); return st == null ? <span className="kecil">-</span> : fmtQty(st); })()}</td>
                         <td className="angka">{fmtQty(b.kurang)}</td>
                         <td style={{ width: 80 }}><input type="number" min={0} value={b.qty} onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} /></td>
                         <td className="angka">{net == null ? <span className="lencana belum">tanpa harga</span> : fmtRp(net)}</td>
@@ -201,7 +211,7 @@ export default function SaranPO() {
                       {buka.has(b.kode) && b.so.map((s) => (
                         <tr key={b.kode + s.so_nomor} className="kecil">
                           <td></td><td colSpan={2}>{s.so_nomor} · {fmtTanggal(s.tanggal)}</td><td colSpan={3}>{s.pelanggan}</td>
-                          <td className="angka">{fmtQty(s.qty_kurang)}</td><td colSpan={3}></td>
+                          <td className="angka">{fmtQty(s.qty_kurang)}</td><td colSpan={4}></td>
                         </tr>
                       ))}
                     </Fragment>

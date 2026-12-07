@@ -23,6 +23,8 @@ export interface SaranBarang {
   total_so: number;
   po_accurate: number;
   po_lokal: number;
+  /** stok gudang (coly) yang dipakai untuk menutup SO, kalau opsi kurangi stok aktif */
+  stok: number;
   kurang: number;
   so: SOKurang[];
 }
@@ -32,11 +34,13 @@ export interface SaranBarang {
  * @param poAcc    qty PO Accurate yang belum diterima per kode barang
  * @param lokal    PO lokal yang belum masuk Accurate per kode barang, dengan qty per nomor SO
  *                 (key "" = qty tanpa nomor SO)
+ * @param stok     (opsional) stok gudang dalam coly per kode barang yang ikut mengurangi kebutuhan
  */
 export function hitungSaran(
   so: BarisSO[],
   poAcc: Map<string, number>,
   lokal: Map<string, Map<string, number>>,
+  stok?: Map<string, number>,
 ): SaranBarang[] {
   const perKode = new Map<string, BarisSO[]>();
   for (const s of so) {
@@ -52,7 +56,8 @@ export function hitungSaran(
 
     const lokalKode = lokal.get(kode) ?? new Map<string, number>();
     let poLokal = 0;
-    let bebas = poAcc.get(kode) ?? 0; // PO tanpa nomor SO, dialokasikan ke SO terlama
+    const stokKode = Math.max(0, Math.floor(stok?.get(kode) ?? 0)); // hanya coly utuh
+    let bebas = (poAcc.get(kode) ?? 0) + stokKode; // PO tanpa nomor SO + stok, dialokasikan ke SO terlama
     for (const [soNomor, qty] of lokalKode) {
       poLokal += qty;
       if (!soNomor) { bebas += qty; continue; }
@@ -81,6 +86,7 @@ export function hitungSaran(
       total_so: baris.reduce((t, b) => t + b.qty, 0),
       po_accurate: poAcc.get(kode) ?? 0,
       po_lokal: poLokal,
+      stok: stokKode,
       kurang: kurangSO.reduce((t, s) => t + s.qty_kurang, 0),
       so: kurangSO,
     });
