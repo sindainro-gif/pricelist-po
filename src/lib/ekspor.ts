@@ -1,6 +1,6 @@
 import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type Pabrik } from "./supabase";
 import * as XLSX from "xlsx";
-import { fmtTanggal, hargaNet, parseDiskon, unduhXlsx } from "./util";
+import { fmtTanggal, hargaNet, hitungBonus, parseDiskon, unduhXlsx } from "./util";
 import { KOLOM_IMPOR_PO } from "./templateAccurate";
 
 async function pengaturan<T>(kunci: string): Promise<T> {
@@ -47,7 +47,7 @@ export interface Gudang { nama: string; alamat: string; metode?: string }
 export async function eksporPO(poIds: number[]) {
   const gudang = (await pengaturan<Record<string, Gudang>>("gudang")) ?? {};
   const pos = cek(await supabase.from("po")
-    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, nama), po_sumber(so_nomor))")
+    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, nama), po_sumber(so_nomor))")
     .in("id", poIds).order("nomor")) as any[];
 
   const perDb = new Map<string, unknown[][]>();
@@ -79,6 +79,16 @@ export async function eksporPO(poIds: number[]) {
       r["ITEM : NOTE"] = [d.diskon && d.diskon.includes("+") ? `disc ${d.diskon}` : "", so.length ? `SO: ${so.join(", ")}` : ""].filter(Boolean).join(" · ");
       if (g.nama) r["ITEM : WAREHOUSE NAME"] = g.nama;
       rows.push(KOLOM_IMPOR_PO.map((k) => r[k] ?? ""));
+      // promo "beli 10 bonus 1": baris bonus barang yang sama dengan harga 0
+      const bonus = hitungBonus(Number(d.qty), po.pabrik.kelipatan, po.pabrik.bonus_per_kelipatan);
+      if (bonus > 0) {
+        const rb: Record<string, unknown> = {
+          "ITEM : CODE": d.barang.kode_accurate, "ITEM : NAME": r["ITEM : NAME"], "ITEM : QUANTITY": bonus, "ITEM : UNIT": d.satuan,
+          "ITEM : UNIT PRICE": 0, "ITEM : NOTE": `bonus (beli ${po.pabrik.kelipatan} bonus ${po.pabrik.bonus_per_kelipatan})`,
+        };
+        if (g.nama) rb["ITEM : WAREHOUSE NAME"] = g.nama;
+        rows.push(KOLOM_IMPOR_PO.map((k) => rb[k] ?? ""));
+      }
     });
     perDb.set(po.database_accurate, rows);
   }

@@ -22,6 +22,8 @@ export interface Pabrik {
   alias: string[];
   /** database tempat PO pabrik ini selalu dibuat (mis. Biggy selalu lewat pelangi); null = sama dengan database SO */
   diskon_tambahan: string;
+  kelipatan: number | null;
+  bonus_per_kelipatan: number | null;
   database_pembelian: DB | null;
   prefix_kode: string;
   /** kode pemasok per database, mis. { pelangi: "V.001", persada: "S.010" } */

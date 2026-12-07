@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ambilSemua, cek, DATABASES, hargaBerlaku, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
-import { fmtQty, gabungDiskon, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
+import { bulatkanKelipatan, hitungBonus, fmtQty, gabungDiskon, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 interface Upload { id: number; created_at: string; jenis: string }
@@ -143,7 +143,12 @@ export default function SaranPO() {
 
       const perKode = new Map(barang.filter((b) => b.kode_accurate).map((b) => [b.kode_accurate!, b]));
       const saran = hitungSaran(so.map((s) => ({ ...s, nomor: s.nomor ?? "", qty: Number(s.qty) })), new Map(), new Map(), kurangiStok ? stokPerKode : undefined);
-      setBaris(saran.filter((s) => s.kurang > 0).map((s) => ({ ...s, barang: perKode.get(s.kode) ?? null, pilih: !!perKode.get(s.kode)?.aktif, qty: s.kurang })));
+      setBaris(saran.filter((s) => s.kurang > 0).map((s) => {
+        const br = perKode.get(s.kode) ?? null;
+        // pabrik dengan promo "beli 10 bonus 1": qty dibulatkan ke kelipatan terdekat
+        const kelipatan = br ? pb.find((p) => p.id === br.pabrik_id)?.kelipatan : null;
+        return { ...s, barang: br, pilih: !!br?.aktif, qty: bulatkanKelipatan(s.kurang, kelipatan) };
+      }));
     } catch (e: any) {
       setGalat(e.message);
     }
@@ -305,6 +310,7 @@ export default function SaranPO() {
           <div className="kartu gulir" key={pid}>
             <div className="baris" style={{ justifyContent: "space-between" }}>
               <h3>{p.nama} <span className="kecil">({daftar.length} barang)</span>
+                {p.kelipatan && <span className="lencana baru" style={{ marginLeft: 8 }}>kelipatan {p.kelipatan}{p.bonus_per_kelipatan ? `, bonus ${p.bonus_per_kelipatan} per ${p.kelipatan}` : ""}</span>}
                 {p.diskon_tambahan && <span className="lencana baru" style={{ marginLeft: 8 }}>potongan tambahan {p.diskon_tambahan}</span>}
                 {p.database_pembelian && p.database_pembelian !== db && <span className="lencana baru" style={{ marginLeft: 8 }}>PO dibuat di {p.database_pembelian}</span>}</h3>
               <b>Total {fmtRp(total)}</b>
@@ -329,7 +335,9 @@ export default function SaranPO() {
                         <td className="angka">{fmtQty(b.total_so)}</td>
                         <td className="angka">{(() => { const st = stokColy(stok.get(`${db}|${b.kode}`)); return st == null ? <span className="kecil">-</span> : fmtQty(st); })()}</td>
                         <td className="angka">{fmtQty(b.kurang)}</td>
-                        <td style={{ width: 80 }}><input type="number" min={0} value={b.qty} onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} /></td>
+                        <td style={{ width: 80 }}><input type="number" min={0} step={p.kelipatan ?? 1} value={b.qty} onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} />
+                          {hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan))} bonus</div>}
+                          {p.kelipatan && b.qty % p.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah, #c00)" }}>bukan kelipatan {p.kelipatan}</div>}</td>
                         <td className="angka">{net == null
                           ? <IsiHarga barangId={b.barang!.id} pabrikId={pid} pilihan={pilihanHarga(pid, b.barang!.id)}
                               onTersimpan={(hb) => setHarga((m) => new Map(m).set(hb.barang_id, hb))}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik, type PO, type PODetail, type POSumber } from "../lib/supabase";
-import { gabungDiskon, fmtHargaSatuan, fmtQty, fmtRp, fmtTanggal, hargaNet, hargaPerSatuan } from "../lib/util";
+import { hitungBonus, gabungDiskon, fmtHargaSatuan, fmtQty, fmtRp, fmtTanggal, hargaNet, hargaPerSatuan } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 type Baris = PODetail & { sumber: POSumber[] };
@@ -148,7 +148,9 @@ export default function POEdit() {
                     <td>{br?.kode_accurate ?? <span className="lencana belum">tanpa kode</span>}</td>
                     <td>{br?.nama}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}
                       {harga.get(b.barang_id)?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {harga.get(b.barang_id)!.keterangan}</div>}</td>
-                    <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}
+                    <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} step={pabrik.kelipatan ?? 1} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}
+                      {hitungBonus(b.qty, pabrik.kelipatan, pabrik.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, pabrik.kelipatan, pabrik.bonus_per_kelipatan))} bonus</div>}
+                      {pabrik.kelipatan && b.qty % pabrik.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah, #c00)" }}>bukan kelipatan {pabrik.kelipatan}</div>}
                       {(() => { const st = stokColy(stok.get(`${po.database_accurate}|${br?.kode_accurate}`)); return st == null ? null : <div className="kecil">stok {fmtQty(st)}</div>; })()}</td>
                     <td style={{ width: 120 }}>{bisaUbah ? <input type="number" value={b.harga} onChange={(e) => ubah(i, { harga: Number(e.target.value) })} /> : fmtRp(b.harga)}
                       {beda && <div className="kecil">pricelist {fmtRp(b.harga_pricelist)}</div>}

@@ -18,6 +18,18 @@ export function gabungDiskon(diskon: string | null | undefined, tambahan: string
   return [normalDiskon(diskon), normalDiskon(tambahan)].filter(Boolean).join("+");
 }
 
+/** Qty dibulatkan ke kelipatan terdekat, minimal satu kelipatan (Vindo: 3 -> 10, 14 -> 10, 15 -> 20). */
+export function bulatkanKelipatan(qty: number, kelipatan: number | null | undefined): number {
+  if (!kelipatan || qty <= 0) return qty;
+  return Math.max(kelipatan, Math.round(qty / kelipatan) * kelipatan);
+}
+
+/** Bonus gratis untuk qty yang dibeli, mis. beli 20 dengan "10 bonus 1" = 2. */
+export function hitungBonus(qty: number, kelipatan: number | null | undefined, bonus: number | null | undefined): number {
+  if (!kelipatan || !bonus) return 0;
+  return Math.floor(qty / kelipatan) * bonus;
+}
+
 export function normalDiskon(diskon: unknown): string {
   return parseDiskon(String(diskon ?? "")).join("+");
 }
