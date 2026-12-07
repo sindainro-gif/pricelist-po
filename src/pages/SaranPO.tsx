@@ -8,42 +8,94 @@ import { bacaStok, stokColy, type Stok } from "../lib/stok";
 interface Upload { id: number; created_at: string; jenis: string }
 interface Baris extends SaranBarang { barang: Barang | null; pilih: boolean; qty: number }
 
-/** Isian harga untuk barang yang belum punya harga; disimpan sebagai "Harga manual" pabrik. */
-function IsiHarga({ barangId, pabrikId, onTersimpan }: { barangId: number; pabrikId: number; onTersimpan: (h: HargaBerlaku) => void }) {
+/** Pricelist "Harga manual" milik pabrik (dibuat kalau belum ada); tanggalnya lama supaya pricelist pabrik selalu menang. */
+async function pricelistManual(pabrikId: number) {
+  const { data } = await supabase.from("pricelist").select("id, berlaku_dari").eq("pabrik_id", pabrikId).eq("sumber", "manual").limit(1).maybeSingle();
+  if (data) return data;
+  return cek(await supabase.from("pricelist").insert({ pabrik_id: pabrikId, nama: "Harga manual", berlaku_dari: "2000-01-01", sumber: "manual",
+    catatan: "Harga yang diisi atau disalin di Saran PO untuk barang yang belum ada di pricelist pabrik." }).select("id, berlaku_dari").single());
+}
+
+interface PilihanHarga { barang: Barang; harga: HargaBerlaku }
+
+/**
+ * Untuk barang yang belum punya harga: pilih barang dari pricelist pabrik yang sama.
+ * Barang pricelist tanpa kode digabung ke barang ini (harga pindah permanen); barang berkode disalin harganya.
+ * Isian manual tetap ada sebagai cadangan.
+ */
+function IsiHarga({ barangId, pabrikId, pilihan, onTersimpan, onDigabung }: {
+  barangId: number; pabrikId: number; pilihan: PilihanHarga[];
+  onTersimpan: (h: HargaBerlaku) => void; onDigabung: (sumberId: number) => void;
+}) {
+  const [manual, setManual] = useState(pilihan.length === 0);
+  const [cari, setCari] = useState("");
   const [harga, setHarga] = useState("");
   const [diskon, setDiskon] = useState("");
   const [proses, setProses] = useState(false);
   const [galat, setGalat] = useState("");
 
-  async function simpan() {
-    const nilai = keAngka(harga);
-    if (!nilai || nilai <= 0) { setGalat("isi harga"); return; }
-    setProses(true);
-    setGalat("");
+  const label = (p: PilihanHarga) => `${p.barang.nama}${p.barang.kode_pabrik ? ` · ${p.barang.kode_pabrik}` : ""} — ${fmtRp(hargaNet(p.harga.harga, p.harga.diskon))}${p.barang.kode_accurate ? ` (${p.barang.kode_accurate})` : ""}`;
+  const dipilih = pilihan.find((p) => label(p) === cari);
+  const idList = `pilih-harga-${barangId}`;
+
+  async function pakai() {
+    if (!dipilih) return;
+    setProses(true); setGalat("");
     try {
-      // satu pricelist "Harga manual" per pabrik; tanggalnya dibuat lama supaya pricelist pabrik selalu menang
-      let { data: pl } = await supabase.from("pricelist").select("id, berlaku_dari").eq("pabrik_id", pabrikId).eq("sumber", "manual").limit(1).maybeSingle();
-      if (!pl) {
-        pl = cek(await supabase.from("pricelist").insert({ pabrik_id: pabrikId, nama: "Harga manual", berlaku_dari: "2000-01-01", sumber: "manual",
-          catatan: "Harga yang diisi manual di Saran PO untuk barang yang belum ada di pricelist pabrik." }).select("id, berlaku_dari").single());
+      if (!dipilih.barang.kode_accurate) {
+        // barang dari pricelist tanpa kode = barang yang sama: gabungkan supaya harga menempel permanen
+        cek(await supabase.rpc("gabung_barang", { p_sumber: dipilih.barang.id, p_tujuan: barangId }));
+        onDigabung(dipilih.barang.id);
+        onTersimpan({ ...dipilih.harga, barang_id: barangId });
+      } else {
+        const pl = await pricelistManual(pabrikId);
+        const baris = { pricelist_id: pl.id, barang_id: barangId, harga: dipilih.harga.harga, diskon: dipilih.harga.diskon,
+          keterangan: dipilih.harga.keterangan ?? "" }; // promo ikut disalin
+        cek(await supabase.from("harga").upsert(baris, { onConflict: "pricelist_id,barang_id" }));
+        onTersimpan({ ...baris, berlaku_dari: pl.berlaku_dari });
       }
-      const baris = { pricelist_id: pl!.id, barang_id: barangId, harga: nilai, diskon: normalDiskon(diskon), keterangan: "" };
-      cek(await supabase.from("harga").upsert(baris, { onConflict: "pricelist_id,barang_id" }));
-      onTersimpan({ barang_id: barangId, harga: nilai, diskon: baris.diskon, keterangan: "", pricelist_id: pl!.id, berlaku_dari: pl!.berlaku_dari });
-    } catch (e: any) {
-      setGalat(e.message);
-    }
+    } catch (e: any) { setGalat(e.message); }
     setProses(false);
   }
 
+  async function simpanManual() {
+    const nilai = keAngka(harga);
+    if (!nilai || nilai <= 0) { setGalat("isi harga"); return; }
+    setProses(true); setGalat("");
+    try {
+      const pl = await pricelistManual(pabrikId);
+      const baris = { pricelist_id: pl.id, barang_id: barangId, harga: nilai, diskon: normalDiskon(diskon), keterangan: "" };
+      cek(await supabase.from("harga").upsert(baris, { onConflict: "pricelist_id,barang_id" }));
+      onTersimpan({ ...baris, berlaku_dari: pl.berlaku_dari });
+    } catch (e: any) { setGalat(e.message); }
+    setProses(false);
+  }
+
+  if (manual) {
+    return (
+      <div className="baris" style={{ flexWrap: "nowrap", justifyContent: "flex-end" }}>
+        <input placeholder="harga/coly" value={harga} onChange={(e) => setHarga(e.target.value)} style={{ width: 95 }}
+          onKeyDown={(e) => { if (e.key === "Enter") simpanManual(); }} />
+        <input placeholder="disc" value={diskon} onChange={(e) => setDiskon(e.target.value)} style={{ width: 55 }}
+          onKeyDown={(e) => { if (e.key === "Enter") simpanManual(); }} />
+        <button className="kecil" disabled={proses || !harga} onClick={simpanManual}>Simpan</button>
+        {pilihan.length > 0 && <button className="tautan kecil" onClick={() => setManual(false)}>dari pricelist</button>}
+        {galat && <span className="kecil" style={{ color: "var(--merah)" }}>{galat}</span>}
+      </div>
+    );
+  }
   return (
-    <div className="baris" style={{ flexWrap: "nowrap", justifyContent: "flex-end" }}>
-      <input placeholder="harga/coly" value={harga} onChange={(e) => setHarga(e.target.value)} style={{ width: 95 }}
-        onKeyDown={(e) => { if (e.key === "Enter") simpan(); }} />
-      <input placeholder="disc" value={diskon} onChange={(e) => setDiskon(e.target.value)} style={{ width: 55 }}
-        onKeyDown={(e) => { if (e.key === "Enter") simpan(); }} />
-      <button className="kecil" disabled={proses || !harga} onClick={simpan}>Simpan</button>
-      {galat && <span className="kecil" style={{ color: "var(--merah)" }}>{galat}</span>}
+    <div style={{ textAlign: "left" }}>
+      <div className="baris" style={{ flexWrap: "nowrap", justifyContent: "flex-end" }}>
+        <input list={idList} placeholder="cari di pricelist…" value={cari} onChange={(e) => setCari(e.target.value)} style={{ width: 230 }} />
+        <datalist id={idList}>{pilihan.map((p) => <option key={p.barang.id} value={label(p)} />)}</datalist>
+        <button className="kecil" disabled={proses || !dipilih} onClick={pakai}>Pakai</button>
+      </div>
+      <div className="kecil" style={{ textAlign: "right" }}>
+        {dipilih && !dipilih.barang.kode_accurate && "barang pricelist ini akan digabung ke barang ini · "}
+        <button className="tautan kecil" onClick={() => setManual(true)}>isi manual</button>
+        {galat && <span style={{ color: "var(--merah)" }}> {galat}</span>}
+      </div>
     </div>
   );
 }
@@ -60,6 +112,7 @@ export default function SaranPO() {
   const [proses, setProses] = useState(false);
   const [galat, setGalat] = useState("");
   const [stok, setStok] = useState<Map<string, Stok>>(new Map());
+  const [semuaBarang, setSemuaBarang] = useState<Barang[]>([]);
   const [kurangiStok, setKurangiStok] = useState(false);
 
   useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db, kurangiStok]);
@@ -83,6 +136,7 @@ export default function SaranPO() {
         hargaBerlaku(),
       ]);
       setHarga(h);
+      setSemuaBarang(barang);
       const st = await bacaStok(db);
       setStok(st);
       const stokPerKode = new Map([...st.values()].map((x) => [x.kode, stokColy(x) ?? 0]));
@@ -105,6 +159,12 @@ export default function SaranPO() {
     return m;
   }, [baris]);
   const tidakDikenal = baris.filter((b) => !b.barang);
+
+  /** Barang ber-harga di pabrik yang sama, untuk dipilih sebagai harga barang yang belum punya harga (tanpa kode dulu). */
+  const pilihanHarga = (pabrikId: number, kecuali: number): PilihanHarga[] => semuaBarang
+    .filter((x) => x.pabrik_id === pabrikId && x.id !== kecuali && harga.has(x.id))
+    .map((x) => ({ barang: x, harga: harga.get(x.id)! }))
+    .sort((a, b) => Number(!!a.barang.kode_accurate) - Number(!!b.barang.kode_accurate) || a.barang.nama.localeCompare(b.barang.nama));
 
   /** Tebak pabrik dari merek di akhir nama Accurate (mis. "... Biggy"), atau dari prefix kode kalau hanya satu pabrik. */
   function tebakPabrik(kode: string, nama: string | null): Pabrik | undefined {
@@ -259,7 +319,9 @@ export default function SaranPO() {
                         <td className="angka">{fmtQty(b.kurang)}</td>
                         <td style={{ width: 80 }}><input type="number" min={0} value={b.qty} onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} /></td>
                         <td className="angka">{net == null
-                          ? <IsiHarga barangId={b.barang!.id} pabrikId={pid} onTersimpan={(hb) => setHarga((m) => new Map(m).set(hb.barang_id, hb))} />
+                          ? <IsiHarga barangId={b.barang!.id} pabrikId={pid} pilihan={pilihanHarga(pid, b.barang!.id)}
+                              onTersimpan={(hb) => setHarga((m) => new Map(m).set(hb.barang_id, hb))}
+                              onDigabung={(sid) => setSemuaBarang((x) => x.filter((y) => y.id !== sid))} />
                           : <>{fmtRp(net)}{h?.pricelist_id && h.berlaku_dari === "2000-01-01" && <div className="kecil">harga manual</div>}</>}</td>
                         <td className="angka">{net == null ? "-" : fmtRp(net * b.qty)}</td>
                         <td className="kecil">
