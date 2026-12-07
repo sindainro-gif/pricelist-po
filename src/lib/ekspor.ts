@@ -44,8 +44,12 @@ export interface Gudang { nama: string; alamat: string; metode?: string }
  * File impor Pesanan Pembelian Accurate, persis mengikuti template "purchase-order-import-file-new-format":
  * kepala PO (pemasok, tanggal, alamat, PPN, keterangan) hanya di baris pertama tiap PO, baris berikutnya hanya ITEM.
  */
-export async function eksporPO(poIds: number[]) {
+export async function eksporPO(poIds: number[]): Promise<string[]> {
   const gudang = (await pengaturan<Record<string, Gudang>>("gudang")) ?? {};
+  // barang non-aktif di Accurate ditolak saat impor, jadi tidak dimasukkan ke file
+  const nonaktif = new Set((await ambilSemua<{ database_accurate: string; kode: string }>((a, z) =>
+    supabase.from("stok_accurate").select("database_accurate, kode").eq("nonaktif", true).range(a, z))).map((s) => `${s.database_accurate}|${s.kode}`));
+  const dilewati: string[] = [];
   const pos = cek(await supabase.from("po")
     .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, kode_db, nama), po_sumber(so_nomor))")
     .in("id", poIds).order("nomor")) as any[];
@@ -55,7 +59,11 @@ export async function eksporPO(poIds: number[]) {
     const rows = perDb.get(po.database_accurate) ?? [];
     const g: Gudang = gudang[po.database_accurate] ?? { nama: "", alamat: "" };
     if (!g.alamat?.trim()) throw new Error(`Alamat kirim untuk database ${po.database_accurate} belum diisi. Isi di menu Pengaturan.`);
-    const detail = [...po.po_detail].sort((a: any, b: any) => a.id - b.id);
+    const detail = [...po.po_detail].sort((a: any, b: any) => a.id - b.id).filter((d: any) => {
+      const aktif = !nonaktif.has(`${po.database_accurate}|${kodeDi(d.barang, po.database_accurate)}`);
+      if (!aktif) dilewati.push(`${po.nomor}: ${d.barang.nama}`);
+      return aktif;
+    });
     detail.forEach((d: any, i: number) => {
       const r: Record<string, unknown> = {};
       if (i === 0) {
@@ -102,6 +110,7 @@ export async function eksporPO(poIds: number[]) {
   }
 
   cek(await supabase.from("po").update({ status: "diekspor", diekspor_at: new Date().toISOString() }).in("id", poIds));
+  return dilewati;
 }
 
 /** File impor Barang & Jasa untuk barang dengan kode baru. */

@@ -48,8 +48,9 @@ export default function POList() {
 
   async function jalankanEkspor(ids: number[]) {
     try {
-      await eksporPO(ids);
-      setPesan(`${ids.length} PO diekspor. Impor file Excel-nya ke Accurate (Pesanan Pembelian).`);
+      const dilewati = await eksporPO(ids);
+      setPesan(`${ids.length} PO diekspor. Impor file Excel-nya ke Accurate (Pesanan Pembelian).` +
+        (dilewati.length ? ` ${dilewati.length} barang non-aktif di Accurate tidak dimasukkan: ${dilewati.join("; ")}.` : ""));
       setMasalah(null);
       muat();
     } catch (e: any) { setPesan(e.message); }

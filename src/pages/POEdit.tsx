@@ -146,7 +146,8 @@ export default function POEdit() {
                 return (
                   <tr key={b.barang_id} className={beda ? "beda" : ""}>
                     <td>{kodeDi(br, po.database_accurate) ?? <span className="lencana belum">{br?.kode_accurate ? `tidak ada di ${po.database_accurate}` : "tanpa kode"}</span>}</td>
-                    <td>{br?.nama}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}
+                    <td>{br?.nama}{stok.get(`${po.database_accurate}|${kodeDi(br, po.database_accurate)}`)?.nonaktif &&
+                      <span className="lencana belum" style={{ marginLeft: 6 }} title="Tidak ikut diekspor">non-aktif di Accurate</span>}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}
                       {harga.get(b.barang_id)?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {harga.get(b.barang_id)!.keterangan}</div>}</td>
                     <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} step={pabrik.kelipatan ?? 1} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}
                       {hitungBonus(b.qty, pabrik.kelipatan, pabrik.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, pabrik.kelipatan, pabrik.bonus_per_kelipatan))} bonus</div>}

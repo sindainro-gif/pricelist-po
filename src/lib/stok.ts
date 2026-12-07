@@ -8,6 +8,8 @@ export interface Stok {
   rasio: number | null;
   satuan_dasar: string | null;
   satuan_besar: string | null;
+  /** barang non-aktif (suspended) di Accurate: tidak bisa dipakai di PO */
+  nonaktif: boolean;
   diambil_at: string;
 }
 
@@ -17,7 +19,7 @@ export const stokColy = (s: Stok | undefined) => (s ? (s.rasio ? s.tersedia / s.
 /** Stok tersimpan, dengan kunci "database|KODE". */
 export async function bacaStok(db?: DB): Promise<Map<string, Stok>> {
   const rows = await ambilSemua<Stok>((a, z) => {
-    let q = supabase.from("stok_accurate").select("database_accurate, kode, nama, tersedia, rasio, satuan_dasar, satuan_besar, diambil_at");
+    let q = supabase.from("stok_accurate").select("database_accurate, kode, nama, tersedia, rasio, satuan_dasar, satuan_besar, nonaktif, diambil_at");
     if (db) q = q.eq("database_accurate", db);
     return q.range(a, z);
   });

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ambilSemua, cek, DATABASES, hargaBerlaku, petaKode, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
+import { ambilSemua, cek, DATABASES, hargaBerlaku, kodeDi, petaKode, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
 import { bulatkanKelipatan, hitungBonus, fmtQty, gabungDiskon, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
@@ -138,9 +138,9 @@ export default function SaranPO() {
       ]);
       setHarga(h);
       setSemuaBarang(barang);
-      const st = await bacaStok(db);
+      const st = await bacaStok(); // dua database: PO pabrik tertentu dibuat di database lain
       setStok(st);
-      const stokPerKode = new Map([...st.values()].map((x) => [x.kode, stokColy(x) ?? 0]));
+      const stokPerKode = new Map([...st.values()].filter((x) => x.database_accurate === db).map((x) => [x.kode, stokColy(x) ?? 0]));
 
       // kode SO adalah kode di database ini; kode yang sama bisa berarti barang lain di database lain
       const perId = new Map(barang.map((b) => [b.id, b]));
@@ -150,7 +150,8 @@ export default function SaranPO() {
         const br = perKode.get(s.kode) ?? null;
         // pabrik dengan promo "beli 10 bonus 1": qty dibulatkan ke kelipatan terdekat
         const kelipatan = br ? pb.find((p) => p.id === br.pabrik_id)?.kelipatan : null;
-        return { ...s, barang: br, pilih: !!br?.aktif, qty: bulatkanKelipatan(s.kurang, kelipatan) };
+        const tidakAktif = !!br && nonaktifDiAccurate(br, pb, st);
+        return { ...s, barang: br, pilih: !!br?.aktif && !tidakAktif, qty: bulatkanKelipatan(s.kurang, kelipatan) };
       }));
     } catch (e: any) {
       setGalat(e.message);
@@ -167,6 +168,16 @@ export default function SaranPO() {
     return m;
   }, [baris]);
   const tidakDikenal = baris.filter((b) => !b.barang);
+
+  /** Database tempat PO pabrik ini dibuat (mis. Yoyo selalu lewat pelangi). */
+  function dbPO(br: Barang, pb: Pabrik[] = pabrik): DB {
+    return pb.find((p) => p.id === br.pabrik_id)?.database_pembelian ?? db;
+  }
+  /** Barang non-aktif di Accurate (database PO-nya) tidak boleh masuk PO. */
+  function nonaktifDiAccurate(br: Barang, pb: Pabrik[] = pabrik, st: Map<string, Stok> = stok): boolean {
+    const d = dbPO(br, pb);
+    return !!st.get(`${d}|${kodeDi(br, d)}`)?.nonaktif;
+  }
 
   /** Tandai barang discontinue dari Saran PO; barang discontinue tidak dicentang untuk PO. */
   async function tandaiDiscontinue(br: Barang, discontinue: boolean) {
@@ -220,7 +231,7 @@ export default function SaranPO() {
       const tanggal = hariIni();
       let jumlah = 0;
       for (const [pabrikId, daftar] of perPabrik) {
-        const dipilih = daftar.filter((b) => b.pilih && b.qty > 0);
+        const dipilih = daftar.filter((b) => b.pilih && b.qty > 0 && !nonaktifDiAccurate(b.barang!));
         if (!dipilih.length) continue;
         const { data: nomor } = await supabase.rpc("nomor_po_berikutnya", { p_tanggal: tanggal });
         // pabrik tertentu selalu dibeli lewat satu database (mis. Biggy lewat pelangi)
@@ -329,10 +340,11 @@ export default function SaranPO() {
                   return (
                     <Fragment key={b.kode}>
                       <tr>
-                        <td><input type="checkbox" checked={b.pilih} onChange={(e) => ubah(b.kode, { pilih: e.target.checked })} /></td>
+                        <td><input type="checkbox" checked={b.pilih} disabled={nonaktifDiAccurate(b.barang!)} onChange={(e) => ubah(b.kode, { pilih: e.target.checked })} /></td>
                         <td>{b.kode}</td>
                         <td>{b.barang!.nama}
                           {!b.barang!.aktif && <span className="lencana belum" style={{ marginLeft: 6 }}>discontinue</span>}
+                          {nonaktifDiAccurate(b.barang!) && <span className="lencana belum" style={{ marginLeft: 6 }} title="Barang ini non-aktif di Accurate, tidak bisa masuk PO">non-aktif di Accurate {dbPO(b.barang!)}</span>}
                           <button className="tautan kecil" style={{ marginLeft: 6 }} onClick={() => tandaiDiscontinue(b.barang!, b.barang!.aktif)}>
                             {b.barang!.aktif ? "tandai discontinue" : "aktifkan lagi"}</button>
                           {h?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {h.keterangan}</div>}</td>
