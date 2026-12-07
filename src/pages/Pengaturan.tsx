@@ -1,48 +1,50 @@
 import { useEffect, useState } from "react";
-import { cek, supabase } from "../lib/supabase";
-
-const LABEL_PO: Record<string, string> = {
-  nomor: "Nomor PO", tanggal: "Tanggal", pemasok: "Kode pemasok", kode: "Kode barang", nama: "Nama barang",
-  qty: "Kuantitas", satuan: "Satuan", harga: "Harga satuan", diskon: "Diskon", keterangan: "Keterangan (nomor SO)",
-};
+import { cek, DATABASES, supabase } from "../lib/supabase";
+import type { Gudang } from "../lib/ekspor";
 const LABEL_BARANG: Record<string, string> = {
   kode: "Kode barang", nama: "Nama barang", jenis: "Jenis barang", satuan: "Satuan", pemasok: "Pemasok utama", harga: "Harga beli",
 };
 
 export default function Pengaturan() {
-  const [po, setPo] = useState<any>(null);
+  const [gudang, setGudang] = useState<Record<string, Gudang>>({});
   const [brg, setBrg] = useState<any>(null);
   const [pesan, setPesan] = useState("");
 
   useEffect(() => {
     supabase.from("pengaturan").select("*").then(({ data }) => {
       const m = Object.fromEntries((data ?? []).map((r) => [r.kunci, r.nilai]));
-      setPo(m.ekspor_po);
+      setGudang(m.gudang ?? {});
       setBrg(m.ekspor_barang);
     });
   }, []);
 
   async function simpan() {
     try {
-      cek(await supabase.from("pengaturan").upsert([{ kunci: "ekspor_po", nilai: po }, { kunci: "ekspor_barang", nilai: brg }]));
+      cek(await supabase.from("pengaturan").upsert([{ kunci: "gudang", nilai: gudang }, { kunci: "ekspor_barang", nilai: brg }]));
       setPesan("Tersimpan.");
     } catch (e: any) { setPesan(e.message); }
   }
 
-  if (!po || !brg) return <p>Memuat…</p>;
+  if (!brg) return <p>Memuat…</p>;
   return (
     <>
       <div className="kepala"><div><h1>Pengaturan</h1>
-        <p>Judul kolom file ekspor. Samakan dengan judul kolom di template impor Accurate yang Anda pakai.</p></div></div>
+        <p>File PO mengikuti template impor Pesanan Pembelian Accurate (format baru). Gudang di bawah ini ikut tertulis di file PO.</p></div></div>
       {pesan && <div className="sukses" style={{ marginBottom: 12 }}>{pesan}</div>}
 
       <div className="kartu">
-        <h3>File impor Pesanan Pembelian (PO)</h3>
+        <h3>Gudang tujuan PO</h3>
+        <p className="kecil">Nama gudang harus sama persis dengan nama gudang di Accurate. Boleh dikosongkan: Accurate memakai gudang default.</p>
         <div className="grid-form">
-          {Object.keys(LABEL_PO).map((k) => (
-            <label key={k}>{LABEL_PO[k]}
-              <input value={po.kolom[k] ?? ""} onChange={(e) => setPo({ ...po, kolom: { ...po.kolom, [k]: e.target.value } })} />
-            </label>
+          {DATABASES.map((d) => (
+            <div key={d}>
+              <label>Nama gudang di {d}
+                <input value={gudang[d]?.nama ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { alamat: gudang[d]?.alamat ?? "", nama: e.target.value } })} />
+              </label>
+              <label>Alamat kirim di {d}
+                <textarea rows={2} value={gudang[d]?.alamat ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { nama: gudang[d]?.nama ?? "", alamat: e.target.value } })} />
+              </label>
+            </div>
           ))}
         </div>
       </div>

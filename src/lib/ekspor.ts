@@ -1,5 +1,7 @@
 import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type Pabrik } from "./supabase";
-import { fmtTanggal, hargaNet, unduhXlsx } from "./util";
+import * as XLSX from "xlsx";
+import { fmtTanggal, hargaNet, parseDiskon, unduhXlsx } from "./util";
+import { KOLOM_IMPOR_PO } from "./templateAccurate";
 
 async function pengaturan<T>(kunci: string): Promise<T> {
   const { data } = await supabase.from("pengaturan").select("nilai").eq("kunci", kunci).single();
@@ -29,37 +31,61 @@ export async function periksaPO(poIds: number[]): Promise<MasalahEkspor> {
   return { kosongKode, barangBaru: [...baru.values()], tanpaPemasok: [...new Set(tanpaPemasok)] };
 }
 
-/** File impor Pesanan Pembelian untuk Accurate. Satu baris per barang. */
+/** Diskon bertingkat ("15+8") menjadi satu persentase efektif (21.8), karena template Accurate hanya menerima satu angka. */
+export function diskonEfektif(diskon: string): number {
+  const sisa = parseDiskon(diskon).reduce((h, d) => h * (1 - d / 100), 1);
+  return Math.round((1 - sisa) * 100 * 10000) / 10000;
+}
+
+export interface Gudang { nama: string; alamat: string }
+
+/**
+ * File impor Pesanan Pembelian Accurate, persis mengikuti template "purchase-order-import-file-new-format":
+ * kepala PO (pemasok, tanggal, alamat, PPN, keterangan) hanya di baris pertama tiap PO, baris berikutnya hanya ITEM.
+ */
 export async function eksporPO(poIds: number[]) {
-  const cfg = await pengaturan<{ kolom: Record<string, string> }>("ekspor_po");
-  const k = cfg.kolom;
+  const gudang = (await pengaturan<Record<string, Gudang>>("gudang")) ?? {};
   const pos = cek(await supabase.from("po")
-    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok), po_detail(qty, satuan, harga, diskon, barang(kode_accurate, nama), po_sumber(so_nomor))")
+    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, nama), po_sumber(so_nomor))")
     .in("id", poIds).order("nomor")) as any[];
 
-  const perDb = new Map<string, Record<string, unknown>[]>();
+  const perDb = new Map<string, unknown[][]>();
   for (const po of pos) {
     const rows = perDb.get(po.database_accurate) ?? [];
-    for (const d of po.po_detail) {
-      const so = [...new Set((d.po_sumber as { so_nomor: string }[]).map((s) => s.so_nomor))];
-      rows.push({
-        [k.nomor]: po.nomor,
-        [k.tanggal]: fmtTanggal(po.tanggal),
-        [k.pemasok]: po.pabrik.kode_pemasok?.[po.database_accurate] ?? "",
-        [k.kode]: d.barang.kode_accurate,
-        [k.nama]: namaAccurate(d.barang.nama, po.pabrik.nama),
-        [k.qty]: Number(d.qty),
-        [k.satuan]: d.satuan,
-        [k.harga]: Number(d.harga),
-        [k.diskon]: d.diskon,
-        [k.keterangan]: so.length ? `SO: ${so.join(", ")}` : po.catatan ?? "",
-      });
-    }
+    const g: Gudang = gudang[po.database_accurate] ?? { nama: "", alamat: "" };
+    const detail = [...po.po_detail].sort((a: any, b: any) => a.id - b.id);
+    detail.forEach((d: any, i: number) => {
+      const r: Record<string, unknown> = {};
+      if (i === 0) {
+        r["SUPPLIER NO"] = po.pabrik.kode_pemasok?.[po.database_accurate] ?? "";
+        r["ORDER DATE"] = fmtTanggal(po.tanggal);
+        r["SHIPPING ADDRESS"] = g.alamat ?? "";
+        r["VAT TAXABLE"] = po.pabrik.ppn ? "YES" : "NO";
+        r["TOTAL INCLUDES VAT"] = "NO";
+        r["DESCRIPTION"] = [`PO ${po.nomor}`, po.catatan].filter(Boolean).join(" · ");
+      }
+      const so = [...new Set((d.po_sumber as { so_nomor: string }[]).map((x) => x.so_nomor))];
+      const persen = diskonEfektif(d.diskon);
+      r["ITEM : CODE"] = d.barang.kode_accurate;
+      r["ITEM : NAME"] = namaAccurate(d.barang.nama, po.pabrik.nama);
+      r["ITEM : QUANTITY"] = Number(d.qty);
+      r["ITEM : UNIT"] = d.satuan;
+      r["ITEM : UNIT PRICE"] = Number(d.harga);
+      if (persen) r["ITEM : DISCOUNT (%)"] = persen;
+      r["ITEM : NOTE"] = [d.diskon && d.diskon.includes("+") ? `disc ${d.diskon}` : "", so.length ? `SO: ${so.join(", ")}` : ""].filter(Boolean).join(" · ");
+      if (g.nama) r["ITEM : WAREHOUSE NAME"] = g.nama;
+      rows.push(KOLOM_IMPOR_PO.map((k) => r[k] ?? ""));
+    });
     perDb.set(po.database_accurate, rows);
   }
   const tgl = new Date().toISOString().slice(0, 10);
   // file terpisah per database Accurate, karena diimpor ke data usaha yang berbeda
-  for (const [db, rows] of perDb) unduhXlsx(rows, `PO-${db}-${tgl}.xlsx`, "Pesanan Pembelian");
+  for (const [db, rows] of perDb) {
+    const ws = XLSX.utils.aoa_to_sheet([[...KOLOM_IMPOR_PO], ...rows]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Template");
+    XLSX.writeFile(wb, `PO-${db}-${tgl}.xlsx`);
+  }
 
   cek(await supabase.from("po").update({ status: "diekspor", diekspor_at: new Date().toISOString() }).in("id", poIds));
 }

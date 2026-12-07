@@ -55,6 +55,28 @@ export default function POList() {
     } catch (e: any) { setPesan(e.message); }
   }
 
+  async function hapusTerpilih() {
+    const dipilih = daftar.filter((p) => pilih.has(p.id));
+    if (!confirm(`Hapus ${dipilih.length} PO?\n\n${dipilih.map((p) => `${p.nomor} (${p.pabrik.nama})`).join("\n")}\n\nPO yang dihapus tidak bisa dikembalikan.`)) return;
+    try {
+      cek(await supabase.from("po").delete().in("id", dipilih.map((p) => p.id)));
+      setPesan(`${dipilih.length} PO dihapus.`);
+      muat();
+    } catch (e: any) { setPesan(e.message); }
+  }
+
+  async function finalkanTerpilih() {
+    const draft = daftar.filter((p) => pilih.has(p.id) && p.status === "draft");
+    const kosong = draft.filter((p) => !p.po_detail.length);
+    if (kosong.length) { setPesan(`PO tanpa barang tidak bisa difinalkan: ${kosong.map((p) => p.nomor).join(", ")}`); return; }
+    try {
+      cek(await supabase.from("po").update({ status: "final" }).in("id", draft.map((p) => p.id)));
+      setPesan(`${draft.length} PO difinalkan.`);
+      muat();
+    } catch (e: any) { setPesan(e.message); }
+  }
+
+  const adaDraft = daftar.some((p) => pilih.has(p.id) && p.status === "draft");
   const total = (p: any) => p.po_detail.reduce((t: number, d: any) => t + hargaNet(d.harga, d.diskon) * d.qty, 0);
 
   return (
@@ -103,6 +125,8 @@ export default function POList() {
           <button key={s} className={status === s ? "" : "kedua"} onClick={() => setParams(s ? { status: s } : {})}>{s || "Semua"}</button>
         ))}
         <span style={{ flex: 1 }} />
+        <button className="bahaya" disabled={!pilih.size} onClick={hapusTerpilih}>Hapus {pilih.size || ""} PO</button>
+        <button className="kedua" disabled={!adaDraft} onClick={finalkanTerpilih}>Finalkan draft terpilih</button>
         <button disabled={!pilih.size} onClick={mulaiEkspor}>Ekspor {pilih.size || ""} PO ke Accurate</button>
       </div>
 
