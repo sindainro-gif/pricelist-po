@@ -42,8 +42,24 @@ export interface Barang {
   isi_per_coly: number | null;
   isi_satuan: string | null;
   kode_accurate: string | null;
+  /** kode per database bila berbeda dari kode_accurate; null = barang ini tidak ada di database itu */
+  kode_db?: Partial<Record<DB, string | null>>;
   status_accurate: "belum" | "baru" | "ada";
   aktif: boolean;
+}
+
+/** Kode barang di database Accurate tertentu (kode yang sama bisa berarti barang lain di pelangi dan persada). */
+export function kodeDi(b: Pick<Barang, "kode_accurate" | "kode_db"> | null | undefined, db: string): string | null {
+  if (!b) return null;
+  const k = b.kode_db as Record<string, string | null> | undefined;
+  return k && db in k ? k[db] : b.kode_accurate;
+}
+
+/** Peta kode Accurate di satu database -> id barang master (termasuk kode kembar yang cocok lewat nama). */
+export async function petaKode(db: string): Promise<Map<string, number>> {
+  const rows = await ambilSemua<{ kode: string; barang_id: number }>((a, z) =>
+    supabase.from("kode_barang_db").select("kode, barang_id").eq("database_accurate", db).range(a, z));
+  return new Map(rows.map((r) => [r.kode, r.barang_id]));
 }
 
 export interface Pricelist {

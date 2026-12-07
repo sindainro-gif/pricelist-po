@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import PemetaanKolom from "../components/PemetaanKolom";
-import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
+import { ambilSemua, cek, hargaBerlaku, kodeDi, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { bacaSheet, fmtHargaSatuan, fmtRp, hargaNet, hargaPerSatuan, hariIni, keAngka, keBase64, normalDiskon, normalNama, potong } from "../lib/util";
 import { bacaStok, type Stok } from "../lib/stok";
 
@@ -400,7 +400,7 @@ export default function ImporPricelist() {
                         <td><textarea rows={1} value={it.keterangan} onChange={(e) => ubah(i, "keterangan", e.target.value)} placeholder="promo" style={{ width: 170 }} /></td>
                         <td className="angka">{fmtRp(net)}
                           <div className="kecil">{fmtHargaSatuan(hargaPerSatuan(net, it.isi_per_coly, it.isi_satuan,
-                            b?.kode_accurate ? stok.get(`pelangi|${b.kode_accurate}`)?.rasio ?? stok.get(`persada|${b.kode_accurate}`)?.rasio : null))}</div></td>
+                            b?.kode_accurate ? stok.get(`pelangi|${kodeDi(b, "pelangi")}`)?.rasio ?? stok.get(`persada|${kodeDi(b, "persada")}`)?.rasio : null))}</div></td>
                         <td className="angka">{fmtRp(netLama)}</td>
                         <td style={{ minWidth: 200 }}>
                           {b ? (

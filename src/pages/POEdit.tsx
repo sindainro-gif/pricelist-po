@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik, type PO, type PODetail, type POSumber } from "../lib/supabase";
+import { ambilSemua, cek, hargaBerlaku, kodeDi, supabase, type Barang, type HargaBerlaku, type Pabrik, type PO, type PODetail, type POSumber } from "../lib/supabase";
 import { hitungBonus, gabungDiskon, fmtHargaSatuan, fmtQty, fmtRp, fmtTanggal, hargaNet, hargaPerSatuan } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
@@ -42,7 +42,7 @@ export default function POEdit() {
 
   const hasilCari = cari.length >= 2
     ? barang.filter((b) => b.aktif && !baris.some((x) => x.barang_id === b.id) &&
-        `${b.nama} ${b.kode_pabrik ?? ""} ${b.kode_accurate ?? ""}`.toLowerCase().includes(cari.toLowerCase())).slice(0, 10)
+        `${b.nama} ${b.kode_pabrik ?? ""} ${b.kode_accurate ?? ""} ${kodeDi(b, po?.database_accurate ?? "") ?? ""}`.toLowerCase().includes(cari.toLowerCase())).slice(0, 10)
     : [];
 
   function tambah(b: Barang) {
@@ -87,7 +87,7 @@ export default function POEdit() {
 
   if (!po || !pabrik) return <p>Memuat…</p>;
   const total = baris.reduce((t, b) => t + hargaNet(b.harga, b.diskon) * b.qty, 0);
-  const tanpaKode = baris.filter((b) => !bMap.get(b.barang_id)?.kode_accurate).length;
+  const tanpaKode = baris.filter((b) => !kodeDi(bMap.get(b.barang_id), po.database_accurate)).length;
 
   return (
     <>
@@ -101,7 +101,7 @@ export default function POEdit() {
       </div>
 
       {pesan && <div className={pesan.ok ? "sukses" : "galat"} style={{ marginBottom: 12 }}>{pesan.teks}</div>}
-      {tanpaKode > 0 && <div className="peringatan" style={{ marginBottom: 12 }}>{tanpaKode} barang belum punya kode Accurate. Buat kodenya di menu <Link to={`/barang?pabrik=${pabrik.id}&status=belum`}>Barang</Link> sebelum ekspor.</div>}
+      {tanpaKode > 0 && <div className="peringatan" style={{ marginBottom: 12 }}>{tanpaKode} barang belum punya kode Accurate di database {po.database_accurate}. Buat kodenya di menu <Link to={`/barang?pabrik=${pabrik.id}&status=belum`}>Barang</Link> sebelum ekspor.</div>}
 
       <div className="kartu">
         <div className="grid-form">
@@ -126,7 +126,7 @@ export default function POEdit() {
                   const h = harga.get(b.id);
                   return (
                     <div key={b.id} onClick={() => tambah(b)} style={{ padding: "8px 12px", cursor: "pointer", borderBottom: "1px solid var(--garis)" }}>
-                      <b>{b.nama}</b> <span className="kecil">{b.kode_accurate ?? "tanpa kode"} · {h ? `${fmtRp(h.harga)} ${h.diskon && `disc ${h.diskon}`}` : "tanpa harga"}</span>
+                      <b>{b.nama}</b> <span className="kecil">{kodeDi(b, po.database_accurate) ?? "tanpa kode"} · {h ? `${fmtRp(h.harga)} ${h.diskon && `disc ${h.diskon}`}` : "tanpa harga"}</span>
                     </div>
                   );
                 })}
@@ -145,17 +145,17 @@ export default function POEdit() {
                 const net = hargaNet(b.harga, b.diskon);
                 return (
                   <tr key={b.barang_id} className={beda ? "beda" : ""}>
-                    <td>{br?.kode_accurate ?? <span className="lencana belum">tanpa kode</span>}</td>
+                    <td>{kodeDi(br, po.database_accurate) ?? <span className="lencana belum">{br?.kode_accurate ? `tidak ada di ${po.database_accurate}` : "tanpa kode"}</span>}</td>
                     <td>{br?.nama}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}
                       {harga.get(b.barang_id)?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {harga.get(b.barang_id)!.keterangan}</div>}</td>
                     <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} step={pabrik.kelipatan ?? 1} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}
                       {hitungBonus(b.qty, pabrik.kelipatan, pabrik.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, pabrik.kelipatan, pabrik.bonus_per_kelipatan))} bonus</div>}
                       {pabrik.kelipatan && b.qty % pabrik.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah, #c00)" }}>bukan kelipatan {pabrik.kelipatan}</div>}
-                      {(() => { const st = stokColy(stok.get(`${po.database_accurate}|${br?.kode_accurate}`)); return st == null ? null : <div className="kecil">stok {fmtQty(st)}</div>; })()}</td>
+                      {(() => { const st = stokColy(stok.get(`${po.database_accurate}|${kodeDi(br, po.database_accurate)}`)); return st == null ? null : <div className="kecil">stok {fmtQty(st)}</div>; })()}</td>
                     <td style={{ width: 120 }}>{bisaUbah ? <input type="number" value={b.harga} onChange={(e) => ubah(i, { harga: Number(e.target.value) })} /> : fmtRp(b.harga)}
                       {beda && <div className="kecil">pricelist {fmtRp(b.harga_pricelist)}</div>}
                       <div className="kecil">{fmtHargaSatuan(hargaPerSatuan(net, br?.isi_per_coly ?? null, br?.isi_satuan ?? null,
-                        stok.get(`${po.database_accurate}|${br?.kode_accurate}`)?.rasio))}</div></td>
+                        stok.get(`${po.database_accurate}|${kodeDi(br, po.database_accurate)}`)?.rasio))}</div></td>
                     <td style={{ width: 90 }}>{bisaUbah ? <input value={b.diskon} onChange={(e) => ubah(i, { diskon: e.target.value })} /> : b.diskon}</td>
                     <td className="angka">{fmtRp(net)}</td>
                     <td className="angka">{fmtRp(net * b.qty)}</td>

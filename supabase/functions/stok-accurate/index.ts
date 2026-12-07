@@ -80,7 +80,7 @@ Deno.serve(async (req) => {
 
     while (hal <= jumlahHalaman) {
       const q = new URLSearchParams({
-        fields: "no,name,availableToSell,ratio2,unit1,unit2",
+        fields: "no,name,availableToSell,ratio2,unit1,unit2,suspended",
         "sp.page": String(hal),
         "sp.pageSize": "100",
       });
@@ -94,6 +94,7 @@ Deno.serve(async (req) => {
         rasio: Number(x.ratio2) || null,
         satuan_dasar: x.unit1?.name ?? null,
         satuan_besar: x.unit2?.name ?? null,
+        nonaktif: x.suspended === true,
         diambil_at: waktuSync,
       }));
       if (rows.length) {
@@ -110,7 +111,9 @@ Deno.serve(async (req) => {
 
     // barang yang sudah tidak ada di Accurate dihapus dari tabel stok
     await supa.from("stok_accurate").delete().eq("database_accurate", database).lt("diambil_at", waktuSync);
-    return json({ selesai: true, jumlah_halaman: jumlahHalaman, tersimpan, data_usaha: du.alias ?? null });
+    // kode yang sama bisa berarti barang lain di database lain: perbarui kode per database dari nama barang
+    const { data: kodeDiperbaiki } = await supa.rpc("sinkron_kode_db");
+    return json({ selesai: true, jumlah_halaman: jumlahHalaman, tersimpan, kode_diperbaiki: kodeDiperbaiki ?? 0, data_usaha: du.alias ?? null });
   } catch (err) {
     const pesan = err instanceof Error ? err.message : String(err);
     return json({ error: pesan }, err instanceof AccurateError ? 502 : 500);

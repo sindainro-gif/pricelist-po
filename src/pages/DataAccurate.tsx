@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import PemetaanKolom, { type Field } from "../components/PemetaanKolom";
-import { ambilSemua, cek, DATABASES, supabase, type Barang, type DB, type Pabrik } from "../lib/supabase";
+import { ambilSemua, cek, DATABASES, kodeDi, petaKode, supabase, type Barang, type DB, type Pabrik } from "../lib/supabase";
 import { bacaSheet, fmtTanggal, keAngka, keTanggal, normalNama, potong } from "../lib/util";
 import { ambilStokAccurate, bacaStok, waktuStok } from "../lib/stok";
 
@@ -200,8 +200,7 @@ export default function DataAccurate() {
       const n = normal(x.nama ?? "");
       if (n) perNama.set(n, [...(perNama.get(n) ?? []), x.kode]);
     }
-    const master = new Set((await ambilSemua<{ kode_accurate: string | null }>((a, z) =>
-      supabase.from("barang").select("kode_accurate").not("kode_accurate", "is", null).range(a, z))).map((b) => b.kode_accurate!));
+    const master = new Set((await petaKode(db)).keys()); // kode di database ini yang sudah ada di master
 
     const label = `Laporan per barang ${fmtTanggal(new Date().toISOString())}`;
     let tanpaKode = 0, dibulatkan = 0, selesai = 0;
@@ -246,9 +245,11 @@ export default function DataAccurate() {
     const lokal = idPabrik.length
       ? await ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").in("pabrik_id", idPabrik).range(a, z))
       : [];
-    // semua kode yang sudah dipakai di master (database mana pun) supaya tidak dobel
-    const semuaKode = await ambilSemua<{ kode_accurate: string | null }>((a, z) => supabase.from("barang").select("kode_accurate").not("kode_accurate", "is", null).range(a, z));
-    const dipakai = new Set(semuaKode.map((b) => b.kode_accurate).filter(Boolean));
+    // kode yang sudah dipakai di master UNTUK DATABASE INI (kode yang sama di database lain bisa barang lain)
+    const dipakai = new Set((await petaKode(db)).keys());
+    // barang master per pabrik + nama, untuk barang yang sama tapi berkode lain di database ini
+    const namaPerKode = new Map(baris.map((x) => [x.kode_barang, x.nama_barang ?? ""]));
+    const perNamaLokal = new Map(lokal.map((b) => [`${b.pabrik_id}|${normalNama(b.nama)}`, b]));
     let terkonfirmasi = 0, dipasangkan = 0;
     for (const b of lokal) {
       if (b.status_accurate === "baru" && b.kode_accurate && kodeAcc.has(b.kode_accurate)) {
@@ -288,10 +289,20 @@ export default function DataAccurate() {
         continue;
       }
       dipakai.add(b.kode_barang);
+      const sama = perNamaLokal.get(`${p.id}|${normalNama(hapusMerek(b.nama_barang, p.nama))}`);
+      if (sama) {
+        // barang yang sama sudah ada di master dengan kode lain: simpan kodenya untuk database ini,
+        // kecuali kode barang itu di database ini memang sudah benar (barang kembar di Accurate)
+        const kini = kodeDi(sama, db);
+        const kiniBenar = kini && normalNama(namaPerKode.get(kini) ?? "") === normalNama(b.nama_barang);
+        if (!kiniBenar) await supabase.from("barang").update({ kode_db: { ...(sama.kode_db ?? {}), [db]: b.kode_barang } }).eq("id", sama.id);
+        continue;
+      }
       baru.push({
         pabrik_id: p.id,
         nama: hapusMerek(b.nama_barang, p.nama),
         kode_accurate: b.kode_barang,
+        kode_db: { [db]: b.kode_barang },
         satuan: b.satuan || "Coly",
         isi_per_coly: b.isi_per_coly,
         isi_satuan: b.isi_satuan,
@@ -299,6 +310,7 @@ export default function DataAccurate() {
       });
     }
     for (const k of potong(baru, 500)) cek(await supabase.from("barang").insert(k));
+    await supabase.rpc("sinkron_kode_db"); // rapikan kode yang artinya berbeda antar database
     setMerekBaru([...belum.entries()]
       .map(([kunci, m]) => {
         const urut = [...m.entries()].sort((a, b) => b[1] - a[1]);

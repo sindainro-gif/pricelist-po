@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ambilSemua, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
+import { ambilSemua, hargaBerlaku, kodeDi, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { fmtHargaSatuan, fmtQty, fmtRp, hargaNet, hargaPerSatuan, potong } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
@@ -55,9 +55,11 @@ export default function BarangPage() {
     if ("kode_accurate" in e) {
       isi.kode_accurate = e.kode_accurate?.trim().toUpperCase() || null;
       isi.status_accurate = isi.kode_accurate ? "ada" : "belum";
+      isi.kode_db = {}; // kode per database dihitung ulang dari nama barang di Accurate
     }
     const { error } = await supabase.from("barang").update(isi).eq("id", b.id);
-    if (error) { setPesan(error.message.includes("kode_accurate") ? "Kode Accurate itu sudah dipakai barang lain" : error.message); return; }
+    if (error) { setPesan(error.message); return; }
+    if ("kode_accurate" in e) await supabase.rpc("sinkron_kode_db");
     setEdit((x) => { const y = { ...x }; delete y[b.id]; return y; });
     setPesan("");
     muat();
@@ -245,15 +247,18 @@ export default function BarangPage() {
                   <td>{h?.diskon}</td>
                   <td className="kecil" style={{ maxWidth: 220 }}>{h?.keterangan}</td>
                   <td className="angka kecil">{(pabrikMap.get(b.pabrik_id)?.databases ?? []).map((d) => {
-                    const st = stokColy(stok.get(`${d}|${b.kode_accurate}`));
+                    const st = stokColy(stok.get(`${d}|${kodeDi(b, d)}`));
                     return st == null ? null : <div key={d}>{d}: {fmtQty(st)}</div>;
                   })}</td>
                   <td className="angka">{h ? fmtRp(hargaNet(h.harga, h.diskon)) : "-"}</td>
                   <td className="angka kecil">{h ? fmtHargaSatuan(hargaPerSatuan(hargaNet(h.harga, h.diskon), b.isi_per_coly, b.isi_satuan,
-                    (pabrikMap.get(b.pabrik_id)?.databases ?? []).map((d) => stok.get(`${d}|${b.kode_accurate}`)?.rasio).find((r) => r))) : ""}</td>
+                    (pabrikMap.get(b.pabrik_id)?.databases ?? []).map((d) => stok.get(`${d}|${kodeDi(b, d)}`)?.rasio).find((r) => r))) : ""}</td>
                   <td style={{ width: 120 }}>
                     <input value={(e.kode_accurate ?? b.kode_accurate ?? "") as string}
                       onChange={(ev) => ubah("kode_accurate", ev.target.value)} />
+                    {Object.entries(b.kode_db ?? {}).map(([d, k]) => (
+                      <div key={d} className="kecil" title="Kode di database ini berbeda dengan kode utama">{d}: {k ?? "tidak ada"}</div>
+                    ))}
                   </td>
                   <td><span className={`lencana ${b.status_accurate}`}>{b.status_accurate}</span>
                     {!b.aktif && <div><span className="lencana belum">discontinue</span></div>}</td>

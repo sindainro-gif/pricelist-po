@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ambilSemua, cek, DATABASES, hargaBerlaku, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
+import { ambilSemua, cek, DATABASES, hargaBerlaku, petaKode, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
 import { bulatkanKelipatan, hitungBonus, fmtQty, gabungDiskon, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
@@ -130,10 +130,11 @@ export default function SaranPO() {
       if (!u.so) { setBaris([]); setMemuat(false); return; }
 
       const idPabrik = pb.map((p) => p.id);
-      const [so, barang, h] = await Promise.all([
+      const [so, barang, h, peta] = await Promise.all([
         ambilSemua<BarisSO>((a, z) => supabase.from("accurate_baris").select("nomor, tanggal, pihak, kode_barang, nama_barang, qty").eq("upload_id", u.so.id).range(a, z)),
         idPabrik.length ? ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").in("pabrik_id", idPabrik).range(a, z)) : Promise.resolve([]),
         hargaBerlaku(),
+        petaKode(db),
       ]);
       setHarga(h);
       setSemuaBarang(barang);
@@ -141,7 +142,9 @@ export default function SaranPO() {
       setStok(st);
       const stokPerKode = new Map([...st.values()].map((x) => [x.kode, stokColy(x) ?? 0]));
 
-      const perKode = new Map(barang.filter((b) => b.kode_accurate).map((b) => [b.kode_accurate!, b]));
+      // kode SO adalah kode di database ini; kode yang sama bisa berarti barang lain di database lain
+      const perId = new Map(barang.map((b) => [b.id, b]));
+      const perKode = new Map([...peta].flatMap(([kode, id]) => (perId.has(id) ? [[kode, perId.get(id)!] as const] : [])));
       const saran = hitungSaran(so.map((s) => ({ ...s, nomor: s.nomor ?? "", qty: Number(s.qty) })), new Map(), new Map(), kurangiStok ? stokPerKode : undefined);
       setBaris(saran.filter((s) => s.kurang > 0).map((s) => {
         const br = perKode.get(s.kode) ?? null;
@@ -196,7 +199,7 @@ export default function SaranPO() {
       const nama = b.nama_accurate ?? b.kode;
       const merek = [p.nama, ...(p.alias ?? [])].find((m) => nama.toLowerCase().endsWith(" " + m.toLowerCase()));
       return [{
-        pabrik_id: p.id, kode_accurate: b.kode, status_accurate: "ada",
+        pabrik_id: p.id, kode_accurate: b.kode, kode_db: { [db]: b.kode }, status_accurate: "ada",
         nama: merek ? nama.slice(0, -(merek.length + 1)).trim() : nama,
         satuan: stok.get(`${db}|${b.kode}`)?.satuan_besar ?? "Coly",
       }];
@@ -204,6 +207,7 @@ export default function SaranPO() {
     if (!isi.length) { setGalat("Pabrik barang ini tidak bisa ditebak. Tambahkan lewat menu Barang atau upload ulang daftar barang."); return; }
     const { error } = await supabase.from("barang").insert(isi);
     if (error) { setGalat(error.message); return; }
+    await supabase.rpc("sinkron_kode_db"); // kode yang sama di database lain mungkin milik barang lain
     muat();
   }
 

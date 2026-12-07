@@ -1,4 +1,4 @@
-import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type Pabrik } from "./supabase";
+import { ambilSemua, cek, hargaBerlaku, kodeDi, supabase, type Barang, type Pabrik } from "./supabase";
 import * as XLSX from "xlsx";
 import { fmtTanggal, hargaNet, hitungBonus, parseDiskon, unduhXlsx } from "./util";
 import { KOLOM_IMPOR_PO } from "./templateAccurate";
@@ -24,7 +24,7 @@ export async function periksaPO(poIds: number[]): Promise<MasalahEkspor> {
   for (const po of pos) {
     if (!po.pabrik.kode_pemasok?.[po.database_accurate]) tanpaPemasok.push(`${po.pabrik.nama} (${po.database_accurate})`);
     for (const d of po.po_detail) {
-      if (!d.barang.kode_accurate) kosongKode.push(`${po.nomor}: ${d.barang.nama}`);
+      if (!kodeDi(d.barang, po.database_accurate)) kosongKode.push(`${po.nomor}: ${d.barang.nama}${d.barang.kode_accurate ? ` (tidak ada di ${po.database_accurate})` : ""}`);
       else if (d.barang.status_accurate === "baru") baru.set(d.barang.id, d.barang);
     }
   }
@@ -47,7 +47,7 @@ export interface Gudang { nama: string; alamat: string; metode?: string }
 export async function eksporPO(poIds: number[]) {
   const gudang = (await pengaturan<Record<string, Gudang>>("gudang")) ?? {};
   const pos = cek(await supabase.from("po")
-    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, nama), po_sumber(so_nomor))")
+    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, kode_db, nama), po_sumber(so_nomor))")
     .in("id", poIds).order("nomor")) as any[];
 
   const perDb = new Map<string, unknown[][]>();
@@ -70,7 +70,7 @@ export async function eksporPO(poIds: number[]) {
       }
       const so = [...new Set((d.po_sumber as { so_nomor: string }[]).map((x) => x.so_nomor))];
       const persen = diskonEfektif(d.diskon);
-      r["ITEM : CODE"] = d.barang.kode_accurate;
+      r["ITEM : CODE"] = kodeDi(d.barang, po.database_accurate);
       r["ITEM : NAME"] = namaAccurate(d.barang.nama, po.pabrik.nama);
       r["ITEM : QUANTITY"] = Number(d.qty);
       r["ITEM : UNIT"] = d.satuan;
@@ -83,7 +83,7 @@ export async function eksporPO(poIds: number[]) {
       const bonus = hitungBonus(Number(d.qty), po.pabrik.kelipatan, po.pabrik.bonus_per_kelipatan);
       if (bonus > 0) {
         const rb: Record<string, unknown> = {
-          "ITEM : CODE": d.barang.kode_accurate, "ITEM : NAME": r["ITEM : NAME"], "ITEM : QUANTITY": bonus, "ITEM : UNIT": d.satuan,
+          "ITEM : CODE": r["ITEM : CODE"], "ITEM : NAME": r["ITEM : NAME"], "ITEM : QUANTITY": bonus, "ITEM : UNIT": d.satuan,
           "ITEM : UNIT PRICE": 0, "ITEM : NOTE": `bonus (beli ${po.pabrik.kelipatan} bonus ${po.pabrik.bonus_per_kelipatan})`,
         };
         if (g.nama) rb["ITEM : WAREHOUSE NAME"] = g.nama;
@@ -124,9 +124,10 @@ export async function eksporBarangBaru(barangIds?: number[]) {
     const h = harga.get(b.id);
     // barang baru diimpor ke setiap database tempat pabriknya dipakai
     for (const db of p.databases) {
+      if (!kodeDi(b, db)) continue;
       const rows = perDb.get(db) ?? [];
       rows.push({
-        [k.kode]: b.kode_accurate,
+        [k.kode]: kodeDi(b, db),
         [k.nama]: namaAccurate(b.nama, p.nama),
         [k.jenis]: cfg.jenis_default,
         [k.satuan]: b.satuan,
