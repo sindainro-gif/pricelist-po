@@ -10,14 +10,16 @@ export const supabase = createClient(
   (import.meta.env.VITE_SUPABASE_KEY as string) || KEY_DEFAULT,
 );
 
-export type DB = "pelangi" | "persada";
-export const DATABASES: DB[] = ["pelangi", "persada"];
+export type DB = "pelangi" | "persada" | "ppm";
+export const DATABASES: DB[] = ["pelangi", "persada", "ppm"];
 
 export interface Pabrik {
   id: number;
   nama: string;
   /** database Accurate tempat pabrik ini dipakai */
   databases: DB[];
+  /** nama lain pabrik ini di Accurate, mis. "PT. Plasindo Prima" untuk Yoyo */
+  alias: string[];
   prefix_kode: string;
   /** kode pemasok per database, mis. { pelangi: "V.001", persada: "S.010" } */
   kode_pemasok: Partial<Record<DB, string>>;

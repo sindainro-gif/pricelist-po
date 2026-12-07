@@ -5,6 +5,8 @@ import { bacaSheet, fmtTanggal, keAngka, keTanggal, normalNama, potong } from ".
 
 type Jenis = "so" | "po" | "barang";
 
+type PabrikRingkas = Pick<Pabrik, "id" | "nama" | "prefix_kode" | "databases" | "alias">;
+
 interface BarisBarang {
   kode_barang: string;
   nama_barang: string | null;
@@ -76,8 +78,11 @@ export default function DataAccurate() {
   const [merekBaru, setMerekBaru] = useState<{
     merek: string; prefix: string; jumlah: number; pilih: boolean;
     /** sudah terdaftar tapi belum dipakai di database ini */
-    pabrik?: Pick<Pabrik, "id" | "nama" | "prefix_kode" | "databases">;
+    pabrik?: PabrikRingkas;
+    /** id pabrik yang dipilih sebagai perusahaan yang sama, "" = pabrik baru */
+    samaDengan: string;
   }[]>([]);
+  const [semuaPabrikState, setSemuaPabrikState] = useState<PabrikRingkas[]>([]);
 
   const muatRiwayat = () =>
     supabase.from("accurate_upload").select("*").order("created_at", { ascending: false }).limit(20)
@@ -142,7 +147,9 @@ export default function DataAccurate() {
   async function cocokkanBarang(baris: BarisBarang[]): Promise<string> {
     const kodeAcc = new Set(baris.map((b) => b.kode_barang));
     const namaAcc = new Map(baris.filter((b) => b.nama_barang).map((b) => [normalNama(b.nama_barang!), b.kode_barang]));
-    const semuaPabrik = cek(await supabase.from("pabrik").select("id, nama, prefix_kode, databases")) as Pick<Pabrik, "id" | "nama" | "prefix_kode" | "databases">[];
+    const semuaPabrik = cek(await supabase.from("pabrik").select("id, nama, prefix_kode, databases, alias")) as PabrikRingkas[];
+    setSemuaPabrikState(semuaPabrik);
+    const namaCocok = (p: PabrikRingkas, n: string) => [p.nama, ...(p.alias ?? [])].some((x) => x.trim().toLowerCase() === n);
     const pabrik = semuaPabrik.filter((p) => p.databases.includes(db)); // pabrik yang dipakai di database ini
     const idPabrik = pabrik.map((p) => p.id);
     const lokal = idPabrik.length
@@ -166,7 +173,8 @@ export default function DataAccurate() {
       }
     }
     // Barang Accurate yang belum ada di master: pabrik dari kolom Pemasok (merek), cadangannya prefix kode
-    const perNama = new Map(pabrik.map((p) => [p.nama.trim().toLowerCase(), p]));
+    // nama pabrik dan semua nama lainnya (alias)
+    const perNama = new Map(pabrik.flatMap((p) => [p.nama, ...(p.alias ?? [])].map((n) => [n.trim().toLowerCase(), p] as const)));
     const perPrefix = new Map(pabrik.map((p) => [p.prefix_kode, p]));
     const cariPabrik = (b: BarisBarang) => (b.merek && perNama.get(b.merek.toLowerCase())) || (!b.merek ? perPrefix.get(b.kode_barang.slice(0, 2)) : undefined);
     let nonaktif = 0, tanpaPabrik = 0;
@@ -204,8 +212,12 @@ export default function DataAccurate() {
       .map(([kunci, m]) => {
         const urut = [...m.entries()].sort((a, b) => b[1] - a[1]);
         // pabrik bernama sama yang sudah ada di database lain: cukup ditambahkan ke database ini
-        const ada = semuaPabrik.find((p) => p.nama.trim().toLowerCase() === kunci);
-        return { merek: ada?.nama ?? namaAsli.get(kunci)!, prefix: ada?.prefix_kode ?? urut[0]?.[0] ?? "", jumlah: urut.reduce((t, x) => t + x[1], 0), pilih: true, pabrik: ada };
+        const ada = semuaPabrik.find((p) => namaCocok(p, kunci));
+        // saran: pabrik dengan prefix sama yang namanya saling memuat, mis. "PT. Vindo International" ~ "Vindo"
+        const pre = urut[0]?.[0];
+        const saran = ada ?? semuaPabrik.find((p) => p.prefix_kode === pre &&
+          [p.nama, ...(p.alias ?? [])].some((n) => { const a = n.toLowerCase(); return a.length >= 3 && (kunci.includes(a) || a.includes(kunci)); }));
+        return { merek: namaAsli.get(kunci)!, prefix: ada?.prefix_kode ?? urut[0]?.[0] ?? "", jumlah: urut.reduce((t, x) => t + x[1], 0), pilih: true, pabrik: ada, samaDengan: saran ? String(saran.id) : "" };
       })
       .sort((a, b) => b.jumlah - a.jumlah));
 
@@ -219,14 +231,17 @@ export default function DataAccurate() {
   async function daftarkanPabrik() {
     setProses(true);
     try {
-      const pilih = merekBaru.filter((m) => m.pilih && /^[A-Z]{2}$/.test(m.prefix));
-      const baru = pilih.filter((m) => !m.pabrik);
+      const pilih = merekBaru.filter((m) => m.pilih && (m.samaDengan || /^[A-Z]{2}$/.test(m.prefix)));
+      const baru = pilih.filter((m) => !m.samaDengan);
       if (baru.length) cek(await supabase.from("pabrik").insert(baru.map((m) => ({ nama: m.merek, databases: [db], prefix_kode: m.prefix }))));
-      for (const m of pilih.filter((x) => x.pabrik)) {
-        cek(await supabase.from("pabrik").update({ databases: DATABASES.filter((d) => d === db || m.pabrik!.databases.includes(d)) }).eq("id", m.pabrik!.id));
+      // perusahaan yang sama: tambahkan nama ini sebagai alias dan aktifkan di database ini
+      for (const m of pilih.filter((x) => x.samaDengan)) {
+        const p = semuaPabrikState.find((x) => x.id === Number(m.samaDengan))!;
+        const alias = [...new Set([...(p.alias ?? []), m.merek].filter((a) => a.toLowerCase() !== p.nama.toLowerCase()))];
+        cek(await supabase.from("pabrik").update({ alias, databases: DATABASES.filter((d) => d === db || p.databases.includes(d)) }).eq("id", p.id));
       }
       const hasil = await cocokkanBarang(barisBarang);
-      setPesan({ ok: true, teks: `${pilih.length} pabrik didaftarkan.${hasil} Lengkapi kode pemasok tiap pabrik di menu Pabrik.` });
+      setPesan({ ok: true, teks: `${baru.length} pabrik baru didaftarkan, ${pilih.length - baru.length} dipasangkan ke pabrik yang sudah ada.${hasil} Lengkapi kode pemasok tiap pabrik di menu Pabrik.` });
     } catch (e: any) {
       setPesan({ ok: false, teks: e.message });
     }
@@ -274,15 +289,22 @@ export default function DataAccurate() {
       {!proses && merekBaru.length > 0 && (
         <div className="kartu">
           <h3>Pabrik belum dipakai di database {db} ({merekBaru.length})</h3>
-          <p className="kecil">Diambil dari kolom Pemasok. Prefix diisi dari 2 huruf awal kode yang paling sering dipakai merek itu; ubah kalau perlu. Hapus centang merek yang bukan pabrik.</p>
+          <p className="kecil">Diambil dari kolom Pemasok. Prefix diisi dari 2 huruf awal kode yang paling sering dipakai merek itu; ubah kalau perlu. Hapus centang merek yang bukan pabrik. Kalau nama itu sebenarnya perusahaan yang sudah terdaftar (mis. PT. Plasindo Prima = Yoyo), pilih di kolom "Perusahaan yang sama dengan" supaya jadi nama lain, bukan pabrik baru. ★ = prefix sama.</p>
           <table>
-            <thead><tr><th></th><th>Merek / pabrik</th><th>Prefix</th><th className="angka">Barang</th></tr></thead>
+            <thead><tr><th></th><th>Nama di kolom Pemasok</th><th>Perusahaan yang sama dengan</th><th>Prefix</th><th className="angka">Barang</th></tr></thead>
             <tbody>
               {merekBaru.map((m, i) => (
                 <tr key={m.merek}>
                   <td><input type="checkbox" checked={m.pilih} onChange={(e) => setMerekBaru(merekBaru.map((x, j) => (j === i ? { ...x, pilih: e.target.checked } : x)))} /></td>
-                  <td>{m.merek} {m.pabrik && <span className="lencana baru">sudah ada di {m.pabrik.databases.join(", ")} → tambahkan ke {db}</span>}</td>
-                  <td style={{ width: 90 }}><input maxLength={2} value={m.prefix} disabled={!!m.pabrik}
+                  <td>{m.merek}</td>
+                  <td>
+                    <select value={m.samaDengan} onChange={(e) => setMerekBaru(merekBaru.map((x, j) => (j === i ? { ...x, samaDengan: e.target.value } : x)))}>
+                      <option value="">— pabrik baru —</option>
+                      {[...semuaPabrikState].sort((a, b) => Number(b.prefix_kode === m.prefix) - Number(a.prefix_kode === m.prefix) || a.nama.localeCompare(b.nama))
+                        .map((p) => <option key={p.id} value={p.id}>{p.prefix_kode === m.prefix ? "★ " : ""}{p.nama} ({p.prefix_kode})</option>)}
+                    </select>
+                  </td>
+                  <td style={{ width: 90 }}><input maxLength={2} value={m.prefix} disabled={!!m.samaDengan}
                     onChange={(e) => setMerekBaru(merekBaru.map((x, j) => (j === i ? { ...x, prefix: e.target.value.toUpperCase() } : x)))} /></td>
                   <td className="angka">{m.jumlah}</td>
                 </tr>
@@ -290,7 +312,7 @@ export default function DataAccurate() {
             </tbody>
           </table>
           <button style={{ marginTop: 10 }} disabled={!merekBaru.some((m) => m.pilih)} onClick={daftarkanPabrik}>
-            Daftarkan {merekBaru.filter((m) => m.pilih).length} pabrik ke {db} & masukkan barangnya
+            Simpan {merekBaru.filter((m) => m.pilih).length} pabrik untuk {db} & masukkan barangnya
           </button>
         </div>
       )}
