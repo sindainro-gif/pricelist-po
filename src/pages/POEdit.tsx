@@ -164,7 +164,7 @@ export default function POEdit() {
               })}
               {baris.length === 0 && <tr><td colSpan={9} className="kecil">Belum ada barang.</td></tr>}
             </tbody>
-            <tfoot><tr><td colSpan={6} className="angka"><b>Total{pabrik.ppn ? " (sebelum PPN)" : ""}</b></td><td className="angka"><b>{fmtRp(total)}</b></td><td colSpan={2}></td></tr></tfoot>
+            <tfoot><tr><td colSpan={6} className="angka"><b>Total{pabrik.ppn ? " (termasuk PPN)" : ""}</b></td><td className="angka"><b>{fmtRp(total)}</b></td><td colSpan={2}></td></tr></tfoot>
           </table>
         </div>
       </div>

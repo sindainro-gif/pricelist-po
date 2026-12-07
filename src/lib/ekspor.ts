@@ -63,7 +63,8 @@ export async function eksporPO(poIds: number[]) {
         r["ORDER DATE"] = fmtTanggal(po.tanggal);
         r["SHIPPING ADDRESS"] = g.alamat ?? "";
         r["VAT TAXABLE"] = po.pabrik.ppn ? "YES" : "NO";
-        r["TOTAL INCLUDES VAT"] = "NO";
+        // harga pricelist pabrik sudah termasuk PPN
+        r["TOTAL INCLUDES VAT"] = po.pabrik.ppn ? "YES" : "NO";
         r["CUSTOM CHARACTER 1"] = g.metode?.trim() || "Non Franco";
         r["DESCRIPTION"] = [`PO ${po.nomor}`, po.catatan].filter(Boolean).join(" · ");
       }
