@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { DATABASES, supabase, type DB, type Pabrik } from "../lib/supabase";
+import { normalDiskon } from "../lib/util";
 
 interface Form {
   nama: string;
@@ -11,9 +12,10 @@ interface Form {
   ppn: boolean;
   catatan: string;
   database_pembelian: DB | "";
+  diskon_tambahan: string;
 }
 
-const kosong: Form = { database_pembelian: "", nama: "", alias: "", databases: ["pelangi"], prefix_kode: "", kode_pemasok: {}, termin: "", ppn: true, catatan: "" };
+const kosong: Form = { diskon_tambahan: "", database_pembelian: "", nama: "", alias: "", databases: ["pelangi"], prefix_kode: "", kode_pemasok: {}, termin: "", ppn: true, catatan: "" };
 
 export default function PabrikPage() {
   const [daftar, setDaftar] = useState<(Pabrik & { jumlah: number })[]>([]);
@@ -44,7 +46,7 @@ export default function PabrikPage() {
     if (!form.databases.length) { setGalat("Pilih minimal satu database"); return; }
     const kode = Object.fromEntries(form.databases.map((d) => [d, form.kode_pemasok[d]?.trim()]).filter(([, v]) => v));
     const alias = [...new Set(form.alias.split(/[,\n]/).map((a) => a.trim()).filter((a) => a && a.toLowerCase() !== form.nama.trim().toLowerCase()))];
-    const isi = { ...form, database_pembelian: form.database_pembelian || null, nama: form.nama.trim(), alias, prefix_kode: form.prefix_kode.toUpperCase().trim(), kode_pemasok: kode };
+    const isi = { ...form, database_pembelian: form.database_pembelian || null, nama: form.nama.trim(), alias, prefix_kode: form.prefix_kode.toUpperCase().trim(), kode_pemasok: kode, diskon_tambahan: normalDiskon(form.diskon_tambahan) };
     const res = editId
       ? await supabase.from("pabrik").update(isi).eq("id", editId)
       : await supabase.from("pabrik").insert(isi);
@@ -64,7 +66,7 @@ export default function PabrikPage() {
   function ubah(p: Pabrik) {
     setEditId(p.id);
     setForm({ nama: p.nama, alias: p.alias.join(", "), databases: p.databases, prefix_kode: p.prefix_kode, kode_pemasok: p.kode_pemasok ?? {},
-      termin: p.termin ?? "", ppn: p.ppn, catatan: p.catatan ?? "", database_pembelian: p.database_pembelian ?? "" });
+      termin: p.termin ?? "", ppn: p.ppn, catatan: p.catatan ?? "", database_pembelian: p.database_pembelian ?? "", diskon_tambahan: p.diskon_tambahan ?? "" });
     window.scrollTo(0, 0);
   }
 
@@ -108,6 +110,9 @@ export default function PabrikPage() {
               <option value="">sama dengan database SO</option>
               {DATABASES.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
+          </label>
+          <label>Potongan tambahan pabrik
+            <input value={form.diskon_tambahan} onChange={(e) => setForm({ ...form, diskon_tambahan: e.target.value })} placeholder="9+5" title="Ditambahkan di belakang diskon pricelist pada setiap baris PO" />
           </label>
           <label>PPN
             <select value={form.ppn ? "1" : "0"} onChange={(e) => setForm({ ...form, ppn: e.target.value === "1" })}>
@@ -156,7 +161,8 @@ export default function PabrikPage() {
                   <td>{p.nama}{p.alias.length > 0 && <div className="kecil">alias: {p.alias.join(", ")}</div>}</td>
                   <td><b>{p.prefix_kode}</b></td>
                   <td className="angka">{p.jumlah}</td>
-                  <td>{p.databases.join(", ")}{p.database_pembelian && <div className="kecil">PO selalu ke {p.database_pembelian}</div>}</td>
+                  <td>{p.databases.join(", ")}{p.database_pembelian && <div className="kecil">PO selalu ke {p.database_pembelian}</div>}
+                    {p.diskon_tambahan && <div className="kecil">potongan tambahan {p.diskon_tambahan}</div>}</td>
                   {DATABASES.map((d) => (
                     <td key={d}>{!p.databases.includes(d) ? <span className="kecil">—</span>
                       : p.kode_pemasok?.[d] || <span className="lencana belum">kosong</span>}</td>

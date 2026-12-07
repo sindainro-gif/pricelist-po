@@ -13,6 +13,11 @@ export function hargaNet(harga: number, diskon: string): number {
   return parseDiskon(diskon).reduce((h, d) => h * (1 - d / 100), harga || 0);
 }
 
+/** Diskon pricelist lalu potongan tambahan pabrik, mis. "15+8" + "9+5" = "15+8+9+5". */
+export function gabungDiskon(diskon: string | null | undefined, tambahan: string | null | undefined): string {
+  return [normalDiskon(diskon), normalDiskon(tambahan)].filter(Boolean).join("+");
+}
+
 export function normalDiskon(diskon: unknown): string {
   return parseDiskon(String(diskon ?? "")).join("+");
 }

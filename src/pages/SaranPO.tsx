@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ambilSemua, cek, DATABASES, hargaBerlaku, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
-import { fmtQty, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
+import { fmtQty, gabungDiskon, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 interface Upload { id: number; created_at: string; jenis: string }
@@ -219,7 +219,8 @@ export default function SaranPO() {
         const po = cek(await supabase.from("po").insert({ pabrik_id: pabrikId, nomor, tanggal, database_accurate: dbPO, sumber: "otomatis", status: "draft" }).select().single());
         const det = cek(await supabase.from("po_detail").insert(dipilih.map((b) => {
           const h = harga.get(b.barang!.id);
-          return { po_id: po.id, barang_id: b.barang!.id, qty: b.qty, satuan: b.barang!.satuan || "Coly", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null };
+          return { po_id: po.id, barang_id: b.barang!.id, qty: b.qty, satuan: b.barang!.satuan || "Coly", harga: h?.harga ?? 0,
+            diskon: gabungDiskon(h?.diskon, pabrik.find((p) => p.id === pabrikId)?.diskon_tambahan), harga_pricelist: h?.harga ?? null };
         })).select("id, barang_id"));
         const sumber = [];
         for (const d of det) {
@@ -298,12 +299,13 @@ export default function SaranPO() {
         if (!p) return null; // data database sebelumnya, sedang dihitung ulang
         const total = daftar.filter((b) => b.pilih).reduce((t, b) => {
           const h = harga.get(b.barang!.id);
-          return t + (h ? hargaNet(h.harga, h.diskon) * b.qty : 0);
+          return t + (h ? hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) * b.qty : 0);
         }, 0);
         return (
           <div className="kartu gulir" key={pid}>
             <div className="baris" style={{ justifyContent: "space-between" }}>
               <h3>{p.nama} <span className="kecil">({daftar.length} barang)</span>
+                {p.diskon_tambahan && <span className="lencana baru" style={{ marginLeft: 8 }}>potongan tambahan {p.diskon_tambahan}</span>}
                 {p.database_pembelian && p.database_pembelian !== db && <span className="lencana baru" style={{ marginLeft: 8 }}>PO dibuat di {p.database_pembelian}</span>}</h3>
               <b>Total {fmtRp(total)}</b>
             </div>
@@ -313,7 +315,7 @@ export default function SaranPO() {
               <tbody>
                 {daftar.map((b) => {
                   const h = harga.get(b.barang!.id);
-                  const net = h ? hargaNet(h.harga, h.diskon) : null;
+                  const net = h ? hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) : null;
                   return (
                     <Fragment key={b.kode}>
                       <tr>

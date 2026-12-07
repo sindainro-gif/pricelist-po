@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik, type PO, type PODetail, type POSumber } from "../lib/supabase";
-import { fmtHargaSatuan, fmtQty, fmtRp, fmtTanggal, hargaNet, hargaPerSatuan } from "../lib/util";
+import { gabungDiskon, fmtHargaSatuan, fmtQty, fmtRp, fmtTanggal, hargaNet, hargaPerSatuan } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 type Baris = PODetail & { sumber: POSumber[] };
@@ -47,7 +47,7 @@ export default function POEdit() {
 
   function tambah(b: Barang) {
     const h = harga.get(b.id);
-    setBaris([...baris, { barang_id: b.id, qty: 1, satuan: b.satuan || "Coly", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null, sumber: [] }]);
+    setBaris([...baris, { barang_id: b.id, qty: 1, satuan: b.satuan || "Coly", harga: h?.harga ?? 0, diskon: gabungDiskon(h?.diskon, pabrik?.diskon_tambahan), harga_pricelist: h?.harga ?? null, sumber: [] }]);
     setCari("");
     setBerubah(true);
   }
