@@ -113,7 +113,7 @@ export default function SaranPO() {
   const [galat, setGalat] = useState("");
   const [stok, setStok] = useState<Map<string, Stok>>(new Map());
   const [semuaBarang, setSemuaBarang] = useState<Barang[]>([]);
-  const [kurangiStok, setKurangiStok] = useState(false);
+  const [kurangiStok, setKurangiStok] = useState(true);
 
   useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db, kurangiStok]);
 
