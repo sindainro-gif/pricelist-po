@@ -160,6 +160,12 @@ export default function ImporPricelist() {
     setLangkah("tinjau");
   }
 
+  // kode pabrik yang muncul lebih dari sekali di file ini
+  const kodeDobel = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const it of items) { const k = it.kode_pabrik.trim().toLowerCase(); if (k) n.set(k, (n.get(k) ?? 0) + 1); }
+    return new Set([...n].filter(([, c]) => c > 1).map(([k]) => k));
+  }, [items]);
   // cocokkan dengan barang yang sudah ada: pilihan manual, kode pabrik, lalu nama (dengan/tanpa nama merek)
   const bMap = useMemo(() => new Map(barang.map((b) => [b.id, b])), [barang]);
   const cocok = useMemo(() => {
@@ -171,10 +177,11 @@ export default function ImporPricelist() {
     return items.map((i) => {
       if (i.pasangan === null) return null;
       if (i.pasangan != null) return bMap.get(i.pasangan) ?? null;
-      const k = i.kode_pabrik.toLowerCase();
-      return (k && (perKode.get(k) || perKodeAcc.get(k))) || perNama.get(tanpaMerek(normalNama(i.nama))) || null;
+      const k = i.kode_pabrik.trim().toLowerCase();
+      // kode yang muncul lebih dari sekali di file tidak bisa dipakai untuk mencocokkan (beda varian)
+      return (k && !kodeDobel.has(k) && (perKode.get(k) || perKodeAcc.get(k))) || perNama.get(tanpaMerek(normalNama(i.nama))) || null;
     });
-  }, [items, barang, bMap, pb]);
+  }, [items, barang, bMap, pb, kodeDobel]);
 
   /** "YY0246 — Amora Basket" untuk pilihan manual */
   const labelBarang = (b: Barang) => `${b.kode_accurate ?? b.kode_pabrik ?? "-"} — ${b.nama}`;
@@ -251,34 +258,48 @@ export default function ImporPricelist() {
     if (!pb || !file) return;
     setProses(true);
     setGalat("");
+    // dicatat supaya bisa dibatalkan kalau penyimpanan gagal di tengah jalan
+    let path: string | null = null;
+    let plId: number | null = null;
+    const barangDibuat: number[] = [];
     try {
-      const path = `${pb.id}/${Date.now()}-${file.name.replace(/[^\w.-]/g, "_")}`;
+      path = `${pb.id}/${Date.now()}-${file.name.replace(/[^\w.-]/g, "_")}`;
       const up = await supabase.storage.from("pricelist").upload(path, file);
-      if (up.error) throw up.error;
+      if (up.error) { path = null; throw up.error; }
 
       const pl = cek(await supabase.from("pricelist").insert({
         pabrik_id: pb.id, nama: nama || `${pb.nama} ${berlaku}`, berlaku_dari: berlaku,
         sumber: jenis, file_path: path, catatan: catatanAI || null,
       }).select().single());
+      plId = pl.id;
+
+      // kode pabrik harus unik per pabrik: kode yang sudah dipakai tidak dipasang lagi
+      const terpakai = new Set(barang.map((b) => b.kode_pabrik?.trim().toLowerCase()).filter(Boolean) as string[]);
+      const ambilKode = (kode: string) => {
+        const k = kode.trim().toLowerCase();
+        if (!k || terpakai.has(k)) return null;
+        terpakai.add(k);
+        return kode.trim();
+      };
 
       // barang baru
       const baru = items.map((it, i) => ({ it, i })).filter(({ i }) => !cocok[i]);
       const idBarang: (number | null)[] = cocok.map((b) => b?.id ?? null);
       for (const kelompok of potong(baru, 500)) {
         const ins = cek(await supabase.from("barang").insert(kelompok.map(({ it }) => ({
-          pabrik_id: pb.id, kode_pabrik: it.kode_pabrik || null, nama: it.nama,
+          pabrik_id: pb.id, kode_pabrik: ambilKode(it.kode_pabrik), nama: it.nama,
           isi_per_coly: it.isi_per_coly, isi_satuan: it.isi_satuan || null,
         }))).select("id"));
-        kelompok.forEach(({ i }, k) => { idBarang[i] = ins[k].id; });
+        kelompok.forEach(({ i }, k) => { idBarang[i] = ins[k].id; barangDibuat.push(ins[k].id); });
       }
-      // perbarui isi per coly barang lama kalau berubah
+      // perbarui isi per coly / kode pabrik barang lama kalau berubah
       for (const [i, b] of cocok.entries()) {
         const it = items[i];
         if (!b) continue;
         const isi: Partial<Barang> = {};
         if (it.isi_per_coly != null && it.isi_per_coly !== b.isi_per_coly) { isi.isi_per_coly = it.isi_per_coly; isi.isi_satuan = it.isi_satuan || b.isi_satuan; }
-        if (!b.kode_pabrik && it.kode_pabrik) isi.kode_pabrik = it.kode_pabrik;
-        if (Object.keys(isi).length) await supabase.from("barang").update(isi).eq("id", b.id); // bentrok kode pabrik diabaikan
+        if (!b.kode_pabrik && it.kode_pabrik) { const k = ambilKode(it.kode_pabrik); if (k) isi.kode_pabrik = k; }
+        if (Object.keys(isi).length) await supabase.from("barang").update(isi).eq("id", b.id);
       }
       // harga (barang yang muncul dua kali: pakai yang terakhir)
       const hargaRows = new Map<number, { pricelist_id: number; barang_id: number; harga: number; diskon: string; keterangan: string }>();
@@ -289,10 +310,15 @@ export default function ImporPricelist() {
 
       nav(`/pricelist/${pl.id}`);
     } catch (e: any) {
-      setGalat(e.message);
+      // batalkan: jangan tinggalkan pricelist kosong atau barang yatim
+      if (plId) await supabase.from("pricelist").delete().eq("id", plId);
+      if (barangDibuat.length) await supabase.from("barang").delete().in("id", barangDibuat);
+      if (path) await supabase.storage.from("pricelist").remove([path]);
+      setGalat(`Gagal menyimpan, tidak ada yang tersimpan: ${e.message}`);
     }
     setProses(false);
   }
+
 
   return (
     <>
@@ -359,7 +385,8 @@ export default function ImporPricelist() {
                     const beda = netLama != null && Math.abs(net - netLama) >= 0.5;
                     return (
                       <tr key={i} className={beda ? "beda" : ""}>
-                        <td><input value={it.kode_pabrik} onChange={(e) => ubah(i, "kode_pabrik", e.target.value)} style={{ width: 90 }} /></td>
+                        <td><input value={it.kode_pabrik} onChange={(e) => ubah(i, "kode_pabrik", e.target.value)} style={{ width: 90 }} />
+                          {kodeDobel.has(it.kode_pabrik.trim().toLowerCase()) && <div className="lencana baru" title="Kode ini muncul lebih dari sekali. Barang baru disimpan tanpa kode pabrik kalau bentrok.">kode dobel</div>}</td>
                         <td><input value={it.nama} onChange={(e) => ubah(i, "nama", e.target.value)} style={{ minWidth: 220 }} />
                           {it.catatan && <div className="kecil">{it.catatan}</div>}</td>
                         <td><input type="number" value={it.isi_per_coly ?? ""} style={{ width: 70 }}
