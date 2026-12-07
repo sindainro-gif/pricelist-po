@@ -106,7 +106,9 @@ export default function SaranPO() {
         const dipilih = daftar.filter((b) => b.pilih && b.qty > 0);
         if (!dipilih.length) continue;
         const { data: nomor } = await supabase.rpc("nomor_po_berikutnya", { p_tanggal: tanggal });
-        const po = cek(await supabase.from("po").insert({ pabrik_id: pabrikId, nomor, tanggal, database_accurate: db, sumber: "otomatis", status: "draft" }).select().single());
+        // pabrik tertentu selalu dibeli lewat satu database (mis. Biggy lewat pelangi)
+        const dbPO = pabrik.find((p) => p.id === pabrikId)?.database_pembelian ?? db;
+        const po = cek(await supabase.from("po").insert({ pabrik_id: pabrikId, nomor, tanggal, database_accurate: dbPO, sumber: "otomatis", status: "draft" }).select().single());
         const det = cek(await supabase.from("po_detail").insert(dipilih.map((b) => {
           const h = harga.get(b.barang!.id);
           return { po_id: po.id, barang_id: b.barang!.id, qty: b.qty, satuan: b.barang!.satuan || "Coly", harga: h?.harga ?? 0, diskon: h?.diskon ?? "", harga_pricelist: h?.harga ?? null };
@@ -192,7 +194,8 @@ export default function SaranPO() {
         return (
           <div className="kartu gulir" key={pid}>
             <div className="baris" style={{ justifyContent: "space-between" }}>
-              <h3>{p.nama} <span className="kecil">({daftar.length} barang)</span></h3>
+              <h3>{p.nama} <span className="kecil">({daftar.length} barang)</span>
+                {p.database_pembelian && p.database_pembelian !== db && <span className="lencana baru" style={{ marginLeft: 8 }}>PO dibuat di {p.database_pembelian}</span>}</h3>
               <b>Total {fmtRp(total)}</b>
             </div>
             <table>

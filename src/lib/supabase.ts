@@ -20,6 +20,8 @@ export interface Pabrik {
   databases: DB[];
   /** nama lain pabrik ini di Accurate, mis. "PT. Plasindo Prima" untuk Yoyo */
   alias: string[];
+  /** database tempat PO pabrik ini selalu dibuat (mis. Biggy selalu lewat pelangi); null = sama dengan database SO */
+  database_pembelian: DB | null;
   prefix_kode: string;
   /** kode pemasok per database, mis. { pelangi: "V.001", persada: "S.010" } */
   kode_pemasok: Partial<Record<DB, string>>;

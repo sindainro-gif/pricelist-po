@@ -31,7 +31,7 @@ export default function POList() {
   async function buatManual() {
     if (!pabrikBaru) return;
     const { data: nomor } = await supabase.rpc("nomor_po_berikutnya", { p_tanggal: hariIni() });
-    const db = pbBaru!.databases.length === 1 ? pbBaru!.databases[0] : dbBaru;
+    const db = pbBaru!.database_pembelian ?? (pbBaru!.databases.length === 1 ? pbBaru!.databases[0] : dbBaru);
     if (!db) return;
     const po = cek(await supabase.from("po").insert({ pabrik_id: Number(pabrikBaru), nomor, database_accurate: db, sumber: "manual" }).select().single());
     nav(`/po/${po.id}`);
@@ -66,13 +66,13 @@ export default function POList() {
             <option value="">PO manual untuk pabrik…</option>
             {pabrik.map((p) => <option key={p.id} value={p.id}>{p.nama}</option>)}
           </select>
-          {pbBaru && pbBaru.databases.length > 1 && (
+          {pbBaru && !pbBaru.database_pembelian && pbBaru.databases.length > 1 && (
             <select value={dbBaru} onChange={(e) => setDbBaru(e.target.value)}>
               <option value="">Database…</option>
               {pbBaru.databases.map((d) => <option key={d}>{d}</option>)}
             </select>
           )}
-          <button disabled={!pbBaru || (pbBaru.databases.length > 1 && !dbBaru)} onClick={buatManual}>Buat PO manual</button>
+          <button disabled={!pbBaru || (!pbBaru.database_pembelian && pbBaru.databases.length > 1 && !dbBaru)} onClick={buatManual}>Buat PO manual</button>
         </div>
       </div>
 
