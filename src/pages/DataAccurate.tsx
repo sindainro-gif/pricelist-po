@@ -2,11 +2,19 @@ import { useEffect, useState } from "react";
 import PemetaanKolom, { type Field } from "../components/PemetaanKolom";
 import { ambilSemua, cek, DATABASES, supabase, type Barang, type DB, type Pabrik } from "../lib/supabase";
 import { bacaSheet, fmtTanggal, keAngka, keTanggal, normalNama, potong } from "../lib/util";
-import { ambilStokAccurate, waktuStok } from "../lib/stok";
+import { ambilStokAccurate, bacaStok, waktuStok } from "../lib/stok";
 
 type Jenis = "so" | "po" | "barang";
 
 type PabrikRingkas = Pick<Pabrik, "id" | "nama" | "prefix_kode" | "databases" | "alias">;
+
+/** Angka dari sel: hanya sel yang memang angka (judul seperti "Kts (Unit#1)" tidak dianggap angka). */
+function angkaKetat(v: unknown): number | null {
+  if (typeof v === "number") return v;
+  if (typeof v === "string" && /^\s*-?[\d.,]+\s*$/.test(v)) return keAngka(v);
+  return null;
+}
+const normal = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 interface BarisBarang {
   kode_barang: string;
@@ -27,15 +35,15 @@ function hapusMerek(nama: string, merek: string): string {
 const JENIS: Record<Jenis, { judul: string; ket: string; fields: Field[] }> = {
   so: {
     judul: "SO belum terpenuhi",
-    ket: "Laporan pesanan penjualan yang masih outstanding, per barang. Qty = sisa yang belum dikirim (coly).",
+    ket: "Laporan Accurate \"Pesanan per Barang (Belum Proses)\" atau rincian SO outstanding. Kode barang boleh kosong (dicari dari nama). Qty dalam Bj otomatis diubah ke coly memakai isi per coly dari Accurate.",
     fields: [
-      { key: "nomor", label: "No. SO", wajib: true, tebak: ["no. pesanan", "nomor", "no."] },
-      { key: "tanggal", label: "Tanggal", tebak: ["tanggal", "tgl", "date"] },
+      { key: "nama_barang", label: "Nama barang", wajib: true, tebak: ["nama barang", "deskripsi", "keterangan"] },
+      { key: "kode_barang", label: "Kode barang", tebak: ["no. barang", "kode barang"] },
+      { key: "qty", label: "Qty dipesan / sisa", wajib: true, tebak: ["kts (unit#1)", "sisa", "outstanding", "kuantitas", "qty", "kts"] },
+      { key: "qty_terproses", label: "Qty sudah terproses", tebak: ["kts terproses", "terproses", "terkirim"] },
+      { key: "nomor", label: "No. SO", tebak: ["no. pesanan", "nomor pesanan"] },
+      { key: "tanggal", label: "Tanggal", tebak: ["tanggal", "tgl"] },
       { key: "pihak", label: "Pelanggan", tebak: ["pelanggan", "customer"] },
-      { key: "kode_barang", label: "Kode barang", wajib: true, tebak: ["no. barang", "kode barang", "kode"] },
-      { key: "nama_barang", label: "Nama barang", tebak: ["nama barang", "deskripsi", "keterangan"] },
-      { key: "qty", label: "Qty sisa", wajib: true, tebak: ["sisa", "outstanding", "belum", "kuantitas", "qty"] },
-      { key: "satuan", label: "Satuan", tebak: ["satuan", "unit"] },
     ],
   },
   po: {
@@ -119,21 +127,33 @@ export default function DataAccurate() {
   async function simpan(hasil: Record<string, unknown>[]) {
     setProses(true);
     try {
-      const baris = hasil
+      let baris = hasil
         .map((r) => ({
-          nomor: r.nomor != null ? String(r.nomor).trim() : null,
+          nomor: r.nomor != null && String(r.nomor).trim() ? String(r.nomor).trim() : null,
           tanggal: keTanggal(r.tanggal),
           pihak: r.pihak != null ? String(r.pihak).trim() : null,
           kode_barang: String(r.kode_barang ?? "").trim().toUpperCase(),
           nama_barang: r.nama_barang != null ? String(r.nama_barang).trim() : null,
-          qty: keAngka(r.qty),
+          qty: jenis === "barang" ? keAngka(r.qty) : angkaKetat(r.qty),
           satuan: r.satuan != null ? String(r.satuan).trim() : null,
+          terproses: angkaKetat(r.qty_terproses) ?? 0,
         }))
-        .filter((r) => r.kode_barang && (jenis === "barang" || (r.qty ?? 0) > 0));
+        // lewati judul halaman, baris "Total ...", dan footer laporan
+        .filter((r) => !/^total\b/i.test(r.nama_barang ?? ""));
+
+      let catatanSO = "";
+      if (jenis === "so") {
+        const hasilSO = await siapkanSO(baris);
+        baris = hasilSO.baris;
+        catatanSO = hasilSO.catatan;
+      } else {
+        baris = baris.filter((r) => r.kode_barang && (jenis === "barang" || (r.qty ?? 0) > 0));
+      }
+      const barisSimpan = baris.map((b) => { const salin: Partial<typeof b> = { ...b }; delete salin.terproses; return salin; });
 
       const up = cek(await supabase.from("accurate_upload")
-        .insert({ database_accurate: db, jenis, nama_file: file?.name, jumlah_baris: baris.length }).select().single());
-      for (const k of potong(baris, 1000)) cek(await supabase.from("accurate_baris").insert(k.map((b) => ({ ...b, upload_id: up.id }))));
+        .insert({ database_accurate: db, jenis, nama_file: file?.name, jumlah_baris: barisSimpan.length }).select().single());
+      for (const k of potong(barisSimpan, 1000)) cek(await supabase.from("accurate_baris").insert(k.map((b) => ({ ...b, upload_id: up.id }))));
 
       let tambahan = "";
       if (jenis === "barang") {
@@ -151,7 +171,7 @@ export default function DataAccurate() {
         setBarisBarang(bb);
         tambahan = await cocokkanBarang(bb);
       }
-      setPesan({ ok: true, teks: `${baris.length} baris tersimpan untuk database ${db}.${tambahan}` });
+      setPesan({ ok: true, teks: `${barisSimpan.length} baris tersimpan untuk database ${db}.${catatanSO}${tambahan}` });
       setRows(null);
       setFile(null);
       muatRiwayat();
@@ -159,6 +179,56 @@ export default function DataAccurate() {
       setPesan({ ok: false, teks: e.message });
     }
     setProses(false);
+  }
+
+  /**
+   * Siapkan baris SO: sisa = qty - terproses, kode dicari dari nama (data stok Accurate) kalau kosong,
+   * dan qty satuan dasar (Bj) diubah ke coly memakai isi per coly dari Accurate.
+   */
+  async function siapkanSO<T extends { kode_barang: string; nama_barang: string | null; qty: number | null; terproses: number; nomor: string | null; satuan: string | null }>(baris: T[]) {
+    // laporan "per barang" dari Accurate memakai satuan dasar (Unit#1); rincian SO biasanya sudah coly
+    const satuanDasar = (rows ?? []).slice(0, 15).some((r) => r.some((c) => /unit\s*#?\s*1/i.test(String(c))));
+    let stok = await bacaStok(db);
+    if (stok.size === 0) {
+      setPesan({ ok: true, teks: `Mengambil data barang & stok dari Accurate ${db} dulu…` });
+      await ambilStokAccurate(db, (teks) => setPesan({ ok: true, teks }));
+      stok = await bacaStok(db);
+    }
+    const perKode = new Map([...stok.values()].map((x) => [x.kode, x]));
+    const perNama = new Map<string, string[]>();
+    for (const x of stok.values()) {
+      const n = normal(x.nama ?? "");
+      if (n) perNama.set(n, [...(perNama.get(n) ?? []), x.kode]);
+    }
+    const master = new Set((await ambilSemua<{ kode_accurate: string | null }>((a, z) =>
+      supabase.from("barang").select("kode_accurate").not("kode_accurate", "is", null).range(a, z))).map((b) => b.kode_accurate!));
+
+    const label = `Laporan per barang ${fmtTanggal(new Date().toISOString())}`;
+    let tanpaKode = 0, dibulatkan = 0, selesai = 0;
+    const hasil: T[] = [];
+    for (const r of baris) {
+      if (r.qty == null || !r.nama_barang && !r.kode_barang) continue;
+      const sisaDasar = r.qty - (r.terproses ?? 0);
+      if (sisaDasar <= 0) { selesai++; continue; }
+      let kode = r.kode_barang;
+      if (!kode && r.nama_barang) {
+        const calon = perNama.get(normal(r.nama_barang)) ?? [];
+        kode = calon.find((k) => master.has(k)) ?? calon[0] ?? "";
+      }
+      if (!kode) { tanpaKode++; kode = `?${r.nama_barang}`; }
+      const rasio = perKode.get(kode)?.rasio;
+      let qty = sisaDasar;
+      if (satuanDasar && rasio) {
+        qty = sisaDasar / rasio;
+        if (Math.abs(qty - Math.round(qty)) > 1e-9) { qty = Math.ceil(qty); dibulatkan++; } else qty = Math.round(qty);
+      }
+      hasil.push({ ...r, kode_barang: kode, qty, nomor: r.nomor ?? label, satuan: satuanDasar && rasio ? (perKode.get(kode)?.satuan_besar ?? "Coly") : r.satuan });
+    }
+    const catatan = (satuanDasar ? " Qty Bj sudah diubah ke coly." : "") +
+      (selesai ? ` ${selesai} barang sudah terproses semua, dilewati.` : "") +
+      (dibulatkan ? ` ${dibulatkan} barang qty-nya bukan coly utuh, dibulatkan ke atas.` : "") +
+      (tanpaKode ? ` ${tanpaKode} barang tidak ditemukan kodenya di Accurate (cek namanya di Saran PO).` : "");
+    return { baris: hasil, catatan };
   }
 
   /**
@@ -304,7 +374,7 @@ export default function DataAccurate() {
       </div>
 
       {pesan && <div className={pesan.ok ? "sukses" : "galat"} style={{ marginBottom: 12 }}>{pesan.teks}</div>}
-      {rows && !proses && <PemetaanKolom rows={rows} fields={J.fields} simpanKey={`peta-accurate-${jenis}`} onSiap={simpan} />}
+      {rows && !proses && <PemetaanKolom rows={rows} fields={J.fields} simpanKey={`peta-accurate-${jenis}-v2`} onSiap={simpan} />}
       {proses && <div className="kartu">Menyimpan…</div>}
 
       {!proses && merekBaru.length > 0 && (

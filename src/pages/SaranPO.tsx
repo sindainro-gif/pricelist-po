@@ -65,6 +65,35 @@ export default function SaranPO() {
   }, [baris]);
   const tidakDikenal = baris.filter((b) => !b.barang);
 
+  /** Tebak pabrik dari merek di akhir nama Accurate (mis. "... Biggy"), atau dari prefix kode kalau hanya satu pabrik. */
+  function tebakPabrik(kode: string, nama: string | null): Pabrik | undefined {
+    const n = (nama ?? "").toLowerCase().trim();
+    const perMerek = pabrik.find((p) => [p.nama, ...(p.alias ?? [])].some((m) => n.endsWith(" " + m.toLowerCase().trim())));
+    if (perMerek) return perMerek;
+    const perPrefix = pabrik.filter((p) => p.prefix_kode === kode.slice(0, 2));
+    return perPrefix.length === 1 ? perPrefix[0] : undefined;
+  }
+
+  /** Masukkan barang SO yang belum ada di master (biasanya barang non-aktif di Accurate). */
+  async function masukkanMaster(daftar: Baris[]) {
+    setGalat("");
+    const isi = daftar.flatMap((b) => {
+      const p = tebakPabrik(b.kode, b.nama_accurate);
+      if (!p || b.kode.startsWith("?")) return [];
+      const nama = b.nama_accurate ?? b.kode;
+      const merek = [p.nama, ...(p.alias ?? [])].find((m) => nama.toLowerCase().endsWith(" " + m.toLowerCase()));
+      return [{
+        pabrik_id: p.id, kode_accurate: b.kode, status_accurate: "ada",
+        nama: merek ? nama.slice(0, -(merek.length + 1)).trim() : nama,
+        satuan: stok.get(`${db}|${b.kode}`)?.satuan_besar ?? "Coly",
+      }];
+    });
+    if (!isi.length) { setGalat("Pabrik barang ini tidak bisa ditebak. Tambahkan lewat menu Barang atau upload ulang daftar barang."); return; }
+    const { error } = await supabase.from("barang").insert(isi);
+    if (error) { setGalat(error.message); return; }
+    muat();
+  }
+
   const ubah = (kode: string, isi: Partial<Baris>) => setBaris(baris.map((b) => (b.kode === kode ? { ...b, ...isi } : b)));
 
   async function buatDraft() {
@@ -133,13 +162,24 @@ export default function SaranPO() {
       {tidakDikenal.length > 0 && (
         <div className="kartu">
           <h3>Barang SO yang belum dikenali ({tidakDikenal.length})</h3>
-          <p className="kecil">Kode ini ada di SO tetapi belum dipasangkan ke barang pabrik mana pun. Pasangkan kode Accurate-nya di menu <Link to="/barang?status=belum">Barang</Link>, lalu hitung ulang.</p>
+          <p className="kecil">Kode ini ada di SO tetapi belum ada di master barang, biasanya karena barangnya Non Aktif di Accurate sehingga dilewati saat upload daftar barang. Klik "Masukkan ke master" supaya bisa ikut di-PO.</p>
           <table>
-            <thead><tr><th>Kode</th><th>Nama di Accurate</th><th className="angka">Kurang (coly)</th><th>SO</th></tr></thead>
-            <tbody>{tidakDikenal.map((b) => (
-              <tr key={b.kode}><td>{b.kode}</td><td>{b.nama_accurate}</td><td className="angka">{fmtQty(b.kurang)}</td><td className="kecil">{b.so.map((s) => s.so_nomor).join(", ")}</td></tr>
-            ))}</tbody>
+            <thead><tr><th>Kode</th><th>Nama di Accurate</th><th className="angka">Kurang (coly)</th><th>SO</th><th>Pabrik</th><th></th></tr></thead>
+            <tbody>{tidakDikenal.map((b) => {
+              const p = tebakPabrik(b.kode, b.nama_accurate);
+              return (
+                <tr key={b.kode}><td>{b.kode}</td><td>{b.nama_accurate}</td><td className="angka">{fmtQty(b.kurang)}</td>
+                  <td className="kecil">{b.so.map((s) => s.so_nomor).join(", ")}</td>
+                  <td>{p?.nama ?? <span className="lencana belum">tidak diketahui</span>}</td>
+                  <td>{p && <button className="kecil kedua" onClick={() => masukkanMaster([b])}>Masukkan ke master</button>}</td></tr>
+              );
+            })}</tbody>
           </table>
+          {tidakDikenal.filter((b) => tebakPabrik(b.kode, b.nama_accurate)).length > 1 && (
+            <button style={{ marginTop: 10 }} onClick={() => masukkanMaster(tidakDikenal)}>
+              Masukkan semua ({tidakDikenal.filter((b) => tebakPabrik(b.kode, b.nama_accurate)).length}) ke master
+            </button>
+          )}
         </div>
       )}
 

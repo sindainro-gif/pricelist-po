@@ -3,6 +3,7 @@ import { ambilSemua, supabase, type DB } from "./supabase";
 export interface Stok {
   database_accurate: DB;
   kode: string;
+  nama: string | null;
   tersedia: number;
   rasio: number | null;
   satuan_dasar: string | null;
@@ -16,7 +17,7 @@ export const stokColy = (s: Stok | undefined) => (s ? (s.rasio ? s.tersedia / s.
 /** Stok tersimpan, dengan kunci "database|KODE". */
 export async function bacaStok(db?: DB): Promise<Map<string, Stok>> {
   const rows = await ambilSemua<Stok>((a, z) => {
-    let q = supabase.from("stok_accurate").select("database_accurate, kode, tersedia, rasio, satuan_dasar, satuan_besar, diambil_at");
+    let q = supabase.from("stok_accurate").select("database_accurate, kode, nama, tersedia, rasio, satuan_dasar, satuan_besar, diambil_at");
     if (db) q = q.eq("database_accurate", db);
     return q.range(a, z);
   });
