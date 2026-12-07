@@ -24,7 +24,7 @@ export async function periksaPO(poIds: number[]): Promise<MasalahEkspor> {
   for (const po of pos) {
     if (!po.pabrik.kode_pemasok?.[po.database_accurate]) tanpaPemasok.push(`${po.pabrik.nama} (${po.database_accurate})`);
     for (const d of po.po_detail) {
-      if (!kodeDi(d.barang, po.database_accurate)) kosongKode.push(`${po.nomor}: ${d.barang.nama}${d.barang.kode_accurate ? ` (tidak ada di ${po.database_accurate})` : ""}`);
+      if (!d.barang.kode_accurate) kosongKode.push(`${po.nomor}: ${d.barang.nama}`);
       else if (d.barang.status_accurate === "baru") baru.set(d.barang.id, d.barang);
     }
   }
@@ -46,12 +46,19 @@ export interface Gudang { nama: string; alamat: string; metode?: string }
  */
 export async function eksporPO(poIds: number[]): Promise<string[]> {
   const gudang = (await pengaturan<Record<string, Gudang>>("gudang")) ?? {};
-  // barang non-aktif di Accurate ditolak saat impor, jadi tidak dimasukkan ke file
-  const nonaktif = new Set((await ambilSemua<{ database_accurate: string; kode: string }>((a, z) =>
-    supabase.from("stok_accurate").select("database_accurate, kode").eq("nonaktif", true).range(a, z))).map((s) => `${s.database_accurate}|${s.kode}`));
+  // barang non-aktif atau tidak ada di Accurate ditolak saat impor, jadi tidak dimasukkan ke file
+  const acc = await ambilSemua<{ database_accurate: string; kode: string; nonaktif: boolean }>((a, z) =>
+    supabase.from("stok_accurate").select("database_accurate, kode, nonaktif").range(a, z));
+  const aktifDiAcc = new Set(acc.filter((s) => !s.nonaktif).map((s) => `${s.database_accurate}|${s.kode}`));
+  const dbAdaData = new Set(acc.map((s) => s.database_accurate));
+  const bisaDiimpor = (b: any, db: string) => {
+    if (b.status_accurate === "baru") return true; // kode baru diimpor ke Accurate lewat file Barang Baru
+    const k = kodeDi(b, db);
+    return !!k && (!dbAdaData.has(db) || aktifDiAcc.has(`${db}|${k}`));
+  };
   const dilewati: string[] = [];
   const pos = cek(await supabase.from("po")
-    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, kode_db, nama), po_sumber(so_nomor))")
+    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, kode_db, status_accurate, nama), po_sumber(so_nomor))")
     .in("id", poIds).order("nomor")) as any[];
 
   const perDb = new Map<string, unknown[][]>();
@@ -60,9 +67,9 @@ export async function eksporPO(poIds: number[]): Promise<string[]> {
     const g: Gudang = gudang[po.database_accurate] ?? { nama: "", alamat: "" };
     if (!g.alamat?.trim()) throw new Error(`Alamat kirim untuk database ${po.database_accurate} belum diisi. Isi di menu Pengaturan.`);
     const detail = [...po.po_detail].sort((a: any, b: any) => a.id - b.id).filter((d: any) => {
-      const aktif = !nonaktif.has(`${po.database_accurate}|${kodeDi(d.barang, po.database_accurate)}`);
-      if (!aktif) dilewati.push(`${po.nomor}: ${d.barang.nama}`);
-      return aktif;
+      const ok = bisaDiimpor(d.barang, po.database_accurate);
+      if (!ok) dilewati.push(`${po.nomor}: ${d.barang.nama}`);
+      return ok;
     });
     detail.forEach((d: any, i: number) => {
       const r: Record<string, unknown> = {};

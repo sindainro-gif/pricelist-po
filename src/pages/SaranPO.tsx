@@ -173,11 +173,17 @@ export default function SaranPO() {
   function dbPO(br: Barang, pb: Pabrik[] = pabrik): DB {
     return pb.find((p) => p.id === br.pabrik_id)?.database_pembelian ?? db;
   }
-  /** Barang non-aktif di Accurate (database PO-nya) tidak boleh masuk PO. */
-  function nonaktifDiAccurate(br: Barang, pb: Pabrik[] = pabrik, st: Map<string, Stok> = stok): boolean {
+  /** Barang yang non-aktif atau tidak ada di Accurate (database PO-nya) tidak boleh masuk PO. */
+  function masalahAccurate(br: Barang, pb: Pabrik[] = pabrik, st: Map<string, Stok> = stok): "non-aktif" | "tidak ada" | null {
+    if (br.status_accurate !== "ada") return null; // kode baru: diimpor ke Accurate dulu lewat Barang Baru
     const d = dbPO(br, pb);
-    return !!st.get(`${d}|${kodeDi(br, d)}`)?.nonaktif;
+    const k = kodeDi(br, d);
+    if (!k) return "tidak ada";
+    const s = st.get(`${d}|${k}`);
+    if (!s) return [...st.keys()].some((x) => x.startsWith(`${d}|`)) ? "tidak ada" : null;
+    return s.nonaktif ? "non-aktif" : null;
   }
+  const nonaktifDiAccurate = (br: Barang, pb?: Pabrik[], st?: Map<string, Stok>) => masalahAccurate(br, pb, st) != null;
 
   /** Tandai barang discontinue dari Saran PO; barang discontinue tidak dicentang untuk PO. */
   async function tandaiDiscontinue(br: Barang, discontinue: boolean) {
@@ -344,7 +350,7 @@ export default function SaranPO() {
                         <td>{b.kode}</td>
                         <td>{b.barang!.nama}
                           {!b.barang!.aktif && <span className="lencana belum" style={{ marginLeft: 6 }}>discontinue</span>}
-                          {nonaktifDiAccurate(b.barang!) && <span className="lencana belum" style={{ marginLeft: 6 }} title="Barang ini non-aktif di Accurate, tidak bisa masuk PO">non-aktif di Accurate {dbPO(b.barang!)}</span>}
+                          {masalahAccurate(b.barang!) && <span className="lencana belum" style={{ marginLeft: 6 }} title="Tidak bisa masuk PO">{masalahAccurate(b.barang!)} di Accurate {dbPO(b.barang!)}</span>}
                           <button className="tautan kecil" style={{ marginLeft: 6 }} onClick={() => tandaiDiscontinue(b.barang!, b.barang!.aktif)}>
                             {b.barang!.aktif ? "tandai discontinue" : "aktifkan lagi"}</button>
                           {h?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {h.keterangan}</div>}</td>
