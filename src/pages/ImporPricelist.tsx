@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import PemetaanKolom from "../components/PemetaanKolom";
 import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
-import { bacaSheet, fmtRp, hargaNet, hariIni, keAngka, keBase64, normalDiskon, normalNama, potong } from "../lib/util";
+import { bacaSheet, fmtHargaSatuan, fmtRp, hargaNet, hargaPerSatuan, hariIni, keAngka, keBase64, normalDiskon, normalNama, potong } from "../lib/util";
+import { bacaStok, type Stok } from "../lib/stok";
 
 interface Item {
   kode_pabrik: string;
@@ -50,6 +51,7 @@ export default function ImporPricelist() {
   const [proses, setProses] = useState(false);
   const [barang, setBarang] = useState<Barang[]>([]);
   const [hargaLama, setHargaLama] = useState<Map<number, HargaBerlaku>>(new Map());
+  const [stok, setStok] = useState<Map<string, Stok>>(new Map());
 
   useEffect(() => { supabase.from("pabrik").select("*").order("nama").then(({ data }) => setPabrik(data ?? [])); }, []);
 
@@ -67,6 +69,7 @@ export default function ImporPricelist() {
     ]);
     setBarang(b);
     setHargaLama(h);
+    bacaStok().then(setStok).catch(() => setStok(new Map()));
 
     if (jenis === "excel") {
       try {
@@ -395,7 +398,9 @@ export default function ImporPricelist() {
                         <td><input type="number" value={it.harga} onChange={(e) => ubah(i, "harga", Number(e.target.value))} style={{ width: 110 }} /></td>
                         <td><input value={it.diskon} onChange={(e) => ubah(i, "diskon", e.target.value)} placeholder={diskonSemua} style={{ width: 80 }} /></td>
                         <td><textarea rows={1} value={it.keterangan} onChange={(e) => ubah(i, "keterangan", e.target.value)} placeholder="promo" style={{ width: 170 }} /></td>
-                        <td className="angka">{fmtRp(net)}</td>
+                        <td className="angka">{fmtRp(net)}
+                          <div className="kecil">{fmtHargaSatuan(hargaPerSatuan(net, it.isi_per_coly, it.isi_satuan,
+                            b?.kode_accurate ? stok.get(`pelangi|${b.kode_accurate}`)?.rasio ?? stok.get(`persada|${b.kode_accurate}`)?.rasio : null))}</div></td>
                         <td className="angka">{fmtRp(netLama)}</td>
                         <td style={{ minWidth: 200 }}>
                           {b ? (

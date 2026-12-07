@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ambilSemua, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
-import { fmtQty, fmtRp, hargaNet } from "../lib/util";
+import { fmtHargaSatuan, fmtQty, fmtRp, hargaNet, hargaPerSatuan } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 export default function BarangPage() {
@@ -113,7 +113,7 @@ export default function BarangPage() {
         <table>
           <thead>
             <tr><th>Pabrik</th><th>Kode pabrik</th><th>Nama</th><th>Isi / coly</th><th className="angka">Harga</th><th>Diskon</th><th>Promo</th><th className="angka" title="Stok bisa dijual di Accurate, coly">Stok</th>
-              <th className="angka">Net</th><th>Kode Accurate</th><th>Status</th><th></th></tr>
+              <th className="angka">Net</th><th className="angka">Harga satuan (net)</th><th>Kode Accurate</th><th>Status</th><th></th></tr>
           </thead>
           <tbody>
             {tampil.map((b) => {
@@ -141,6 +141,8 @@ export default function BarangPage() {
                     return st == null ? null : <div key={d}>{d}: {fmtQty(st)}</div>;
                   })}</td>
                   <td className="angka">{h ? fmtRp(hargaNet(h.harga, h.diskon)) : "-"}</td>
+                  <td className="angka kecil">{h ? fmtHargaSatuan(hargaPerSatuan(hargaNet(h.harga, h.diskon), b.isi_per_coly, b.isi_satuan,
+                    (pabrikMap.get(b.pabrik_id)?.databases ?? []).map((d) => stok.get(`${d}|${b.kode_accurate}`)?.rasio).find((r) => r))) : ""}</td>
                   <td style={{ width: 120 }}>
                     <input value={(e.kode_accurate ?? b.kode_accurate ?? "") as string}
                       onChange={(ev) => ubah("kode_accurate", ev.target.value)} />
@@ -153,7 +155,7 @@ export default function BarangPage() {
                 </tr>
               );
             })}
-            {tampil.length === 0 && <tr><td colSpan={12} className="kecil">Tidak ada barang. Barang masuk otomatis saat pricelist diimpor.</td></tr>}
+            {tampil.length === 0 && <tr><td colSpan={13} className="kecil">Tidak ada barang. Barang masuk otomatis saat pricelist diimpor.</td></tr>}
           </tbody>
         </table>
       </div>

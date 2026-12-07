@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase, type Pricelist } from "../lib/supabase";
-import { fmtRp, fmtTanggal, hargaNet } from "../lib/util";
+import { fmtHargaSatuan, fmtRp, fmtTanggal, hargaNet, hargaPerSatuan } from "../lib/util";
+import { bacaStok, type Stok } from "../lib/stok";
 
 interface Baris {
   barang_id: number;
@@ -18,6 +19,8 @@ export default function PricelistDetail() {
   const [pl, setPl] = useState<Pricelist | null>(null);
   const [baris, setBaris] = useState<Baris[]>([]);
   const [file, setFile] = useState<string | null>(null);
+  const [stok, setStok] = useState<Map<string, Stok>>(new Map());
+  useEffect(() => { bacaStok().then(setStok).catch(() => setStok(new Map())); }, []);
 
   useEffect(() => {
     (async () => {
@@ -80,7 +83,7 @@ export default function PricelistDetail() {
       <div className="kartu gulir">
         <table>
           <thead><tr><th>Kode pabrik</th><th>Nama</th><th>Isi</th><th>Kode Accurate</th><th className="angka">Harga</th><th>Diskon</th><th>Keterangan / promo</th>
-            <th className="angka">Net</th><th className="angka">Sebelumnya (net)</th><th>Perubahan</th></tr></thead>
+            <th className="angka">Net</th><th className="angka">Harga satuan (net)</th><th className="angka">Sebelumnya (net)</th><th>Perubahan</th></tr></thead>
           <tbody>
             {baris.map((b) => {
               const net = hargaNet(b.harga, b.diskon);
@@ -97,6 +100,8 @@ export default function PricelistDetail() {
                       onBlur={(e) => simpanKeterangan(b.barang_id, e.target.value)} />
                   </td>
                   <td className="angka">{fmtRp(net)}</td>
+                  <td className="angka kecil">{fmtHargaSatuan(hargaPerSatuan(net, b.barang.isi_per_coly, b.barang.isi_satuan,
+                    stok.get(`pelangi|${b.barang.kode_accurate}`)?.rasio ?? stok.get(`persada|${b.barang.kode_accurate}`)?.rasio))}</td>
                   <td className="angka">{fmtRp(netLama)}</td>
                   <td>{netLama == null ? <span className="lencana baru">baru</span>
                     : Math.abs(persen!) < 0.01 ? "" : <span className={`lencana ${persen! > 0 ? "naik" : "turun"}`}>{persen! > 0 ? "+" : ""}{persen!.toFixed(1)}%</span>}</td>

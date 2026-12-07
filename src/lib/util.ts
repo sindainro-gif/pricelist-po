@@ -104,3 +104,31 @@ export function potong<T>(arr: T[], ukuran: number): T[][] {
   for (let i = 0; i < arr.length; i += ukuran) out.push(arr.slice(i, i + ukuran));
   return out;
 }
+
+/** Berapa satuan dasar (Bj/pcs) dalam satu satuan isi, mis. Dz = 12. */
+function bjPerSatuan(satuan: string): number | null {
+  const s = satuan.trim().toLowerCase().replace(/\.$/, "");
+  if (["dz", "lusin", "lsn", "dozen"].includes(s)) return 12;
+  if (["gross", "gr", "grs"].includes(s)) return 144;
+  if (["bj", "biji", "pcs", "pc", "buah", "bh"].includes(s)) return 1;
+  return null;
+}
+
+/**
+ * Harga per satuan isi dan per Bj dari harga per coly.
+ * @param bjPerColy jumlah Bj per coly dari Accurate (ratio2), kalau ada
+ */
+export function hargaPerSatuan(hargaColy: number, isi: number | null, isiSatuan: string | null, bjPerColy?: number | null) {
+  const hasil: { satuan: string; harga: number }[] = [];
+  if (!hargaColy) return hasil;
+  const sat = (isiSatuan ?? "").trim();
+  if (isi && isi > 0 && sat) hasil.push({ satuan: sat, harga: hargaColy / isi });
+  const perSat = sat ? bjPerSatuan(sat) : null;
+  const bj = bjPerColy && bjPerColy > 0 ? bjPerColy : isi && perSat ? isi * perSat : null;
+  // per Bj ditampilkan kalau berbeda dari satuan isi (mis. isi dalam Dz/Set)
+  if (bj && perSat !== 1) hasil.push({ satuan: "Bj", harga: hargaColy / bj });
+  return hasil;
+}
+
+export const fmtHargaSatuan = (x: { satuan: string; harga: number }[]) =>
+  x.map((h) => `${h.satuan} ${fmtRp(h.harga)}`).join(" · ");

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ambilSemua, cek, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik, type PO, type PODetail, type POSumber } from "../lib/supabase";
-import { fmtQty, fmtRp, fmtTanggal, hargaNet } from "../lib/util";
+import { fmtHargaSatuan, fmtQty, fmtRp, fmtTanggal, hargaNet, hargaPerSatuan } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 type Baris = PODetail & { sumber: POSumber[] };
@@ -151,7 +151,9 @@ export default function POEdit() {
                     <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}
                       {(() => { const st = stokColy(stok.get(`${po.database_accurate}|${br?.kode_accurate}`)); return st == null ? null : <div className="kecil">stok {fmtQty(st)}</div>; })()}</td>
                     <td style={{ width: 120 }}>{bisaUbah ? <input type="number" value={b.harga} onChange={(e) => ubah(i, { harga: Number(e.target.value) })} /> : fmtRp(b.harga)}
-                      {beda && <div className="kecil">pricelist {fmtRp(b.harga_pricelist)}</div>}</td>
+                      {beda && <div className="kecil">pricelist {fmtRp(b.harga_pricelist)}</div>}
+                      <div className="kecil">{fmtHargaSatuan(hargaPerSatuan(net, br?.isi_per_coly ?? null, br?.isi_satuan ?? null,
+                        stok.get(`${po.database_accurate}|${br?.kode_accurate}`)?.rasio))}</div></td>
                     <td style={{ width: 90 }}>{bisaUbah ? <input value={b.diskon} onChange={(e) => ubah(i, { diskon: e.target.value })} /> : b.diskon}</td>
                     <td className="angka">{fmtRp(net)}</td>
                     <td className="angka">{fmtRp(net * b.qty)}</td>
