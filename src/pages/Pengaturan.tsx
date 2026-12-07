@@ -34,15 +34,18 @@ export default function Pengaturan() {
 
       <div className="kartu">
         <h3>Gudang tujuan PO</h3>
-        <p className="kecil">Nama gudang harus sama persis dengan nama gudang di Accurate. Boleh dikosongkan: Accurate memakai gudang default.</p>
+        <p className="kecil">Nama gudang harus sama persis dengan nama gudang di Accurate. Nama gudang boleh dikosongkan (Accurate memakai gudang default). Alamat kirim wajib. Metode pengiriman kosong = "Non Franco".</p>
         <div className="grid-form">
           {DATABASES.map((d) => (
             <div key={d}>
               <label>Nama gudang di {d}
-                <input value={gudang[d]?.nama ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { alamat: gudang[d]?.alamat ?? "", nama: e.target.value } })} />
+                <input value={gudang[d]?.nama ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { ...gudang[d], alamat: gudang[d]?.alamat ?? "", nama: e.target.value } })} />
               </label>
-              <label>Alamat kirim di {d}
-                <textarea rows={2} value={gudang[d]?.alamat ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { nama: gudang[d]?.nama ?? "", alamat: e.target.value } })} />
+              <label>Metode pengiriman di {d}
+                <input placeholder="Non Franco" value={gudang[d]?.metode ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { nama: gudang[d]?.nama ?? "", alamat: gudang[d]?.alamat ?? "", metode: e.target.value } })} />
+              </label>
+              <label>Alamat kirim di {d} *
+                <textarea rows={2} value={gudang[d]?.alamat ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { ...gudang[d], nama: gudang[d]?.nama ?? "", alamat: e.target.value } })} />
               </label>
             </div>
           ))}

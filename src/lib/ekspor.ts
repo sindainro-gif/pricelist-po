@@ -37,7 +37,8 @@ export function diskonEfektif(diskon: string): number {
   return Math.round((1 - sisa) * 100 * 10000) / 10000;
 }
 
-export interface Gudang { nama: string; alamat: string }
+/** Pengaturan PO per database: gudang, alamat kirim (wajib di Accurate), metode pengiriman (custom field wajib = CUSTOM CHARACTER 1). */
+export interface Gudang { nama: string; alamat: string; metode?: string }
 
 /**
  * File impor Pesanan Pembelian Accurate, persis mengikuti template "purchase-order-import-file-new-format":
@@ -53,6 +54,7 @@ export async function eksporPO(poIds: number[]) {
   for (const po of pos) {
     const rows = perDb.get(po.database_accurate) ?? [];
     const g: Gudang = gudang[po.database_accurate] ?? { nama: "", alamat: "" };
+    if (!g.alamat?.trim()) throw new Error(`Alamat kirim untuk database ${po.database_accurate} belum diisi. Isi di menu Pengaturan.`);
     const detail = [...po.po_detail].sort((a: any, b: any) => a.id - b.id);
     detail.forEach((d: any, i: number) => {
       const r: Record<string, unknown> = {};
@@ -62,6 +64,7 @@ export async function eksporPO(poIds: number[]) {
         r["SHIPPING ADDRESS"] = g.alamat ?? "";
         r["VAT TAXABLE"] = po.pabrik.ppn ? "YES" : "NO";
         r["TOTAL INCLUDES VAT"] = "NO";
+        r["CUSTOM CHARACTER 1"] = g.metode?.trim() || "Non Franco";
         r["DESCRIPTION"] = [`PO ${po.nomor}`, po.catatan].filter(Boolean).join(" · ");
       }
       const so = [...new Set((d.po_sumber as { so_nomor: string }[]).map((x) => x.so_nomor))];
