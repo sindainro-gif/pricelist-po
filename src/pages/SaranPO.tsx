@@ -2,11 +2,51 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ambilSemua, cek, DATABASES, hargaBerlaku, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
-import { fmtQty, fmtRp, fmtTanggal, hargaNet, hariIni } from "../lib/util";
+import { fmtQty, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 interface Upload { id: number; created_at: string; jenis: string }
 interface Baris extends SaranBarang { barang: Barang | null; pilih: boolean; qty: number }
+
+/** Isian harga untuk barang yang belum punya harga; disimpan sebagai "Harga manual" pabrik. */
+function IsiHarga({ barangId, pabrikId, onTersimpan }: { barangId: number; pabrikId: number; onTersimpan: (h: HargaBerlaku) => void }) {
+  const [harga, setHarga] = useState("");
+  const [diskon, setDiskon] = useState("");
+  const [proses, setProses] = useState(false);
+  const [galat, setGalat] = useState("");
+
+  async function simpan() {
+    const nilai = keAngka(harga);
+    if (!nilai || nilai <= 0) { setGalat("isi harga"); return; }
+    setProses(true);
+    setGalat("");
+    try {
+      // satu pricelist "Harga manual" per pabrik; tanggalnya dibuat lama supaya pricelist pabrik selalu menang
+      let { data: pl } = await supabase.from("pricelist").select("id, berlaku_dari").eq("pabrik_id", pabrikId).eq("sumber", "manual").limit(1).maybeSingle();
+      if (!pl) {
+        pl = cek(await supabase.from("pricelist").insert({ pabrik_id: pabrikId, nama: "Harga manual", berlaku_dari: "2000-01-01", sumber: "manual",
+          catatan: "Harga yang diisi manual di Saran PO untuk barang yang belum ada di pricelist pabrik." }).select("id, berlaku_dari").single());
+      }
+      const baris = { pricelist_id: pl!.id, barang_id: barangId, harga: nilai, diskon: normalDiskon(diskon), keterangan: "" };
+      cek(await supabase.from("harga").upsert(baris, { onConflict: "pricelist_id,barang_id" }));
+      onTersimpan({ barang_id: barangId, harga: nilai, diskon: baris.diskon, keterangan: "", pricelist_id: pl!.id, berlaku_dari: pl!.berlaku_dari });
+    } catch (e: any) {
+      setGalat(e.message);
+    }
+    setProses(false);
+  }
+
+  return (
+    <div className="baris" style={{ flexWrap: "nowrap", justifyContent: "flex-end" }}>
+      <input placeholder="harga/coly" value={harga} onChange={(e) => setHarga(e.target.value)} style={{ width: 95 }}
+        onKeyDown={(e) => { if (e.key === "Enter") simpan(); }} />
+      <input placeholder="disc" value={diskon} onChange={(e) => setDiskon(e.target.value)} style={{ width: 55 }}
+        onKeyDown={(e) => { if (e.key === "Enter") simpan(); }} />
+      <button className="kecil" disabled={proses || !harga} onClick={simpan}>Simpan</button>
+      {galat && <span className="kecil" style={{ color: "var(--merah)" }}>{galat}</span>}
+    </div>
+  );
+}
 
 export default function SaranPO() {
   const nav = useNavigate();
@@ -27,6 +67,7 @@ export default function SaranPO() {
   async function muat() {
     setMemuat(true);
     setGalat("");
+    setBaris([]); // jangan tampilkan saran database sebelumnya saat ganti database
     try {
       const up = cek(await supabase.from("accurate_terkini").select("id, created_at, jenis").eq("database_accurate", db)) as Upload[];
       const u = Object.fromEntries(up.map((x) => [x.jenis, x]));
@@ -186,7 +227,8 @@ export default function SaranPO() {
       )}
 
       {[...perPabrik.entries()].map(([pid, daftar]) => {
-        const p = pabrik.find((x) => x.id === pid)!;
+        const p = pabrik.find((x) => x.id === pid);
+        if (!p) return null; // data database sebelumnya, sedang dihitung ulang
         const total = daftar.filter((b) => b.pilih).reduce((t, b) => {
           const h = harga.get(b.barang!.id);
           return t + (h ? hargaNet(h.harga, h.diskon) * b.qty : 0);
@@ -216,7 +258,9 @@ export default function SaranPO() {
                         <td className="angka">{(() => { const st = stokColy(stok.get(`${db}|${b.kode}`)); return st == null ? <span className="kecil">-</span> : fmtQty(st); })()}</td>
                         <td className="angka">{fmtQty(b.kurang)}</td>
                         <td style={{ width: 80 }}><input type="number" min={0} value={b.qty} onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} /></td>
-                        <td className="angka">{net == null ? <span className="lencana belum">tanpa harga</span> : fmtRp(net)}</td>
+                        <td className="angka">{net == null
+                          ? <IsiHarga barangId={b.barang!.id} pabrikId={pid} onTersimpan={(hb) => setHarga((m) => new Map(m).set(hb.barang_id, hb))} />
+                          : <>{fmtRp(net)}{h?.pricelist_id && h.berlaku_dari === "2000-01-01" && <div className="kecil">harga manual</div>}</>}</td>
                         <td className="angka">{net == null ? "-" : fmtRp(net * b.qty)}</td>
                         <td className="kecil">
                           <button className="tautan kecil" onClick={() => { const s = new Set(buka); if (s.has(b.kode)) s.delete(b.kode); else s.add(b.kode); setBuka(s); }}>
