@@ -294,7 +294,7 @@ export default function DataAccurate() {
           </label>
           <label>Jenis data
             <select value={jenis} onChange={(e) => { setJenis(e.target.value as Jenis); setRows(null); }}>
-              {(Object.keys(JENIS) as Jenis[]).map((j) => <option key={j} value={j}>{JENIS[j].judul}</option>)}
+              {(["so", "barang"] as Jenis[]).map((j) => <option key={j} value={j}>{JENIS[j].judul}</option>)}
             </select>
           </label>
           <label>File Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRows(null); }} /></label>
