@@ -1,7 +1,6 @@
 // Mengambil stok semua barang dari API Accurate Online dan menyimpannya di tabel stok_accurate.
 // Secret per database (Supabase > Edge Functions > Secrets):
-//   PELANGI_API_TOKEN, PELANGI_SIGNATURE_SECRET, PERSADA_API_TOKEN, PERSADA_SIGNATURE_SECRET,
-//   PPM_API_TOKEN, PPM_SIGNATURE_SECRET
+//   PELANGI_API_TOKEN, PELANGI_SIGNATURE_SECRET, PERSADA_API_TOKEN, PERSADA_SIGNATURE_SECRET
 // Satu panggilan memproses sebanyak mungkin halaman dalam ~100 detik, lalu mengembalikan
 // `lanjut_dari` supaya browser memanggil lagi sampai selesai (batas waktu fungsi 150 detik).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -12,7 +11,7 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const DATABASES = ["pelangi", "persada", "ppm"];
+const DATABASES = ["pelangi", "persada"];
 const ACCOUNT_URL = "https://account.accurate.id";
 const JEDA_MS = 400; // jarak antar request supaya tidak membebani Accurate
 const BATAS_WAKTU_MS = 100_000;
@@ -65,7 +64,7 @@ Deno.serve(async (req) => {
   const mulaiProses = Date.now();
   try {
     const { database, halaman = 1, mulai } = await req.json();
-    if (!DATABASES.includes(database)) return json({ error: "database harus pelangi, persada, atau ppm" }, 400);
+    if (!DATABASES.includes(database)) return json({ error: "database harus pelangi atau persada" }, 400);
 
     // host data usaha untuk token ini
     const tok = await panggil(database, "POST", `${ACCOUNT_URL}/api/api-token.do`);

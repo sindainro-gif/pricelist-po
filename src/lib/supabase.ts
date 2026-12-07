@@ -10,8 +10,8 @@ export const supabase = createClient(
   (import.meta.env.VITE_SUPABASE_KEY as string) || KEY_DEFAULT,
 );
 
-export type DB = "pelangi" | "persada" | "ppm";
-export const DATABASES: DB[] = ["pelangi", "persada", "ppm"];
+export type DB = "pelangi" | "persada";
+export const DATABASES: DB[] = ["pelangi", "persada"];
 
 export interface Pabrik {
   id: number;

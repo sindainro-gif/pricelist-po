@@ -26,7 +26,7 @@ export async function bacaStok(db?: DB): Promise<Map<string, Stok>> {
 /** Waktu ambil stok terakhir per database. */
 export async function waktuStok(): Promise<Partial<Record<DB, { waktu: string; jumlah: number }>>> {
   const hasil: Partial<Record<DB, { waktu: string; jumlah: number }>> = {};
-  for (const db of ["pelangi", "persada", "ppm"] as DB[]) {
+  for (const db of ["pelangi", "persada"] as DB[]) {
     const { data, count } = await supabase.from("stok_accurate").select("diambil_at", { count: "exact" })
       .eq("database_accurate", db).order("diambil_at", { ascending: false }).limit(1);
     if (data?.[0]) hasil[db] = { waktu: data[0].diambil_at, jumlah: count ?? 0 };
