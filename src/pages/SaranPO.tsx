@@ -114,6 +114,11 @@ export default function SaranPO() {
   const [stok, setStok] = useState<Map<string, Stok>>(new Map());
   const [semuaBarang, setSemuaBarang] = useState<Barang[]>([]);
   const [kurangiStok, setKurangiStok] = useState(true);
+  /** pabrik yang tidak dibuatkan draft PO (centang pabrik dilepas) */
+  const [lewatiPabrik, setLewatiPabrik] = useState<Set<number>>(new Set());
+  const ikut = (pid: number) => !lewatiPabrik.has(pid);
+  const centangPabrik = (pid: number, on: boolean) =>
+    setLewatiPabrik((s) => { const x = new Set(s); if (on) x.delete(pid); else x.add(pid); return x; });
 
   useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db, kurangiStok]);
 
@@ -237,6 +242,7 @@ export default function SaranPO() {
       const tanggal = hariIni();
       let jumlah = 0;
       for (const [pabrikId, daftar] of perPabrik) {
+        if (!ikut(pabrikId)) continue;
         const dipilih = daftar.filter((b) => b.pilih && b.qty > 0 && !nonaktifDiAccurate(b.barang!));
         if (!dipilih.length) continue;
         const { data: nomor } = await supabase.rpc("nomor_po_berikutnya", { p_tanggal: tanggal });
@@ -270,7 +276,8 @@ export default function SaranPO() {
   }
 
   const umurSO = upload.so ? (Date.now() - new Date(upload.so.created_at).getTime()) / 3600000 : null;
-  const jumlahDipilih = baris.filter((b) => b.barang && b.pilih && b.qty > 0).length;
+  const jumlahDipilih = baris.filter((b) => b.barang && ikut(b.barang.pabrik_id) && b.pilih && b.qty > 0).length;
+  const pabrikDipilih = [...perPabrik.entries()].filter(([pid, d]) => ikut(pid) && d.some((b) => b.pilih && b.qty > 0)).length;
 
   return (
     <>
@@ -355,9 +362,11 @@ export default function SaranPO() {
           return t + (h ? hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) * b.qty : 0);
         }, 0);
         return (
-          <div className="kartu gulir" key={pid}>
+          <div className="kartu gulir" key={pid} style={ikut(pid) ? undefined : { opacity: 0.55 }}>
             <div className="baris" style={{ justifyContent: "space-between" }}>
-              <h3>{p.nama} <span className="kecil">({daftar.length} barang)</span>
+              <h3><label className="baris" style={{ display: "inline-flex", gap: 6, cursor: "pointer" }} title="Centang untuk dibuatkan draft PO">
+                <input type="checkbox" checked={ikut(pid)} onChange={(e) => centangPabrik(pid, e.target.checked)} />{p.nama}</label>{" "}
+                <span className="kecil">({daftar.length} barang){!ikut(pid) && " · tidak dibuatkan PO"}</span>
                 {p.kelipatan && <span className="lencana baru" style={{ marginLeft: 8 }}>kelipatan {p.kelipatan}{p.bonus_per_kelipatan ? `, bonus ${p.bonus_per_kelipatan} per ${p.kelipatan}` : ""}</span>}
                 {p.diskon_tambahan && <span className="lencana baru" style={{ marginLeft: 8 }}>potongan tambahan {p.diskon_tambahan}</span>}
                 {p.database_pembelian && p.database_pembelian !== db && <span className="lencana baru" style={{ marginLeft: 8 }}>PO dibuat di {p.database_pembelian}</span>}</h3>
@@ -416,8 +425,23 @@ export default function SaranPO() {
 
       {perPabrik.size > 0 && (
         <div className="kartu baris">
+          <div style={{ width: "100%" }}>
+            <div className="baris kecil" style={{ marginBottom: 6 }}>
+              <b>Pabrik yang dibuatkan PO:</b>
+              <button className="tautan kecil" onClick={() => setLewatiPabrik(new Set())}>pilih semua</button>
+              <button className="tautan kecil" onClick={() => setLewatiPabrik(new Set(perPabrik.keys()))}>kosongkan</button>
+            </div>
+            <div className="baris" style={{ flexWrap: "wrap", gap: "4px 14px", marginBottom: 10 }}>
+              {[...perPabrik.keys()].map((pid) => pabrik.find((p) => p.id === pid)).filter(Boolean)
+                .sort((a, b) => a!.nama.localeCompare(b!.nama)).map((p) => (
+                  <label key={p!.id} className="baris kecil" style={{ gap: 4, cursor: "pointer" }}>
+                    <input type="checkbox" checked={ikut(p!.id)} onChange={(e) => centangPabrik(p!.id, e.target.checked)} />{p!.nama}
+                  </label>
+                ))}
+            </div>
+          </div>
           <button disabled={proses || jumlahDipilih === 0} onClick={buatDraft}>
-            {proses ? "Membuat…" : `Buat draft PO (${[...perPabrik.values()].filter((d) => d.some((b) => b.pilih && b.qty > 0)).length} pabrik, ${jumlahDipilih} barang)`}
+            {proses ? "Membuat…" : `Buat draft PO (${pabrikDipilih} pabrik, ${jumlahDipilih} barang)`}
           </button>
           <span className="kecil">Draft bisa diubah dulu sebelum diekspor ke Accurate.</span>
         </div>
