@@ -46,6 +46,7 @@ export default function App() {
         <NavLink to="/pengaturan">Pengaturan</NavLink>
         <div className="bawah">
           <span className="kecil">{session.user.email}</span>
+          <span className="kecil">versi {__VERSI__} UTC</span>
           <button className="tautan" onClick={() => supabase.auth.signOut()}>Keluar</button>
         </div>
       </nav>
