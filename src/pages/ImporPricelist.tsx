@@ -125,8 +125,11 @@ export default function ImporPricelist() {
         baris: hasil.flatMap((h) => h.baris),
       };
       if (data.berlaku_dari) setBerlaku(data.berlaku_dari);
-      setCatatanAI(data.catatan ?? "");
-      setItems((data.baris as any[]).map((r) => {
+      // barang tanpa harga (mis. harga baru "KOSONG") tidak disimpan: harga lama bukan acuan
+      const tanpaHarga = (data.baris as any[]).filter((r) => !(Number(r.harga) > 0));
+      setCatatanAI([data.catatan ?? "", tanpaHarga.length
+        ? `${tanpaHarga.length} barang tanpa harga (baru) dilewati: ${tanpaHarga.map((r) => r.nama).join(", ")}.` : ""].filter(Boolean).join(" "));
+      setItems((data.baris as any[]).filter((r) => Number(r.harga) > 0).map((r) => {
         const isi = r.isi_per_coly ?? null;
         const perIsi = r.harga_per === "isi" && isi;
         return {

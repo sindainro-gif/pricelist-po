@@ -48,6 +48,9 @@ Aturan:
 - Kalau diskon berlaku untuk seluruh pricelist (misal tertulis di atas/bawah tabel), isikan ke setiap baris.
 - Diskon bertingkat ditulis dengan tanda +, contoh "10+5+2".
 - Promo atau catatan yang berlaku untuk barang tertentu (beli X dus free Y dus, bundling, packing khusus) masuk ke "keterangan" setiap barang yang terkena, dengan kalimat singkat. Promo untuk satu seri/grup (mis. "Monza/Genoa beli 20 dus free 3 dus") diisikan ke semua barang seri itu. Promo yang berlaku untuk semua barang cukup ditulis di catatan, bukan di keterangan.
+- Kalau ada kolom harga lama dan harga baru, SELALU pakai harga baru. Harga lama bukan acuan: jangan dipakai dan jangan ditulis di keterangan.
+- Kalau harga baru kosong, "KOSONG", atau "-", isi harga 0 (jangan pakai harga lama); barang itu akan dilewati.
+- Kalau harga tertulis per pcs sedangkan isi per coly dalam lusin, ubah ke harga per lusin (harga pcs × 12) dan isi harga_per "isi".
 - Kalau ada angka yang tidak terbaca jelas, tetap isi tebakan terbaik dan sebutkan di catatan.`;
 
 Deno.serve(async (req) => {
