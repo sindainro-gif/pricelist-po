@@ -72,7 +72,7 @@ export default function POEdit() {
         }
       }
       if (statusBaru) cek(await supabase.from("po").update({ status: statusBaru, ...(statusBaru === "draft" ? { diekspor_at: null } : {}) }).eq("id", po.id));
-      setPesan({ ok: true, teks: statusBaru === "final" ? "PO difinalkan. Ekspor dari Daftar PO." : "Tersimpan." });
+      setPesan({ ok: true, teks: "Tersimpan." });
       muat();
     } catch (e: any) {
       setPesan({ ok: false, teks: e.message });
@@ -173,7 +173,6 @@ export default function POEdit() {
 
       <div className="kartu baris">
         {bisaUbah && <button className="kedua" disabled={!berubah} onClick={() => simpan()}>Simpan</button>}
-        {bisaUbah && <button disabled={!baris.length} onClick={() => simpan("final")}>Simpan & finalkan</button>}
         {po.status !== "draft" && <button className="kedua" onClick={() => simpan("draft")}>Kembalikan ke draft</button>}
         {bisaUbah && <button className="bahaya" onClick={hapus}>Hapus PO</button>}
       </div>

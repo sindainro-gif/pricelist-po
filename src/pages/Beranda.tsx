@@ -29,7 +29,7 @@ export default function Beranda() {
         hitung("barang", (q) => q.eq("status_accurate", "belum")),
         hitung("barang", (q) => q.eq("status_accurate", "baru")),
         hitung("po", (q) => q.eq("status", "draft")),
-        hitung("po", (q) => q.eq("status", "final")),
+        hitung("po", (q) => q.eq("status", "diekspor")),
         supabase.from("accurate_terkini").select("database_accurate, jenis, created_at, jumlah_baris"),
       ]);
       setR({ pabrik, barang, barangBelumKode, barangBaru, poDraft, poFinal, upload: up.data ?? [] });
@@ -58,9 +58,9 @@ export default function Beranda() {
         <div className="kartu"><div className="kecil">Barang baru belum diimpor ke Accurate</div><div className="angka">{r.barangBaru}</div>
           <Link to="/barang-baru" className="kecil">Ekspor</Link></div>
         <div className="kartu"><div className="kecil">PO draft</div><div className="angka">{r.poDraft}</div>
-          <Link to="/po?status=draft" className="kecil">Lihat</Link></div>
-        <div className="kartu"><div className="kecil">PO final, belum diekspor</div><div className="angka">{r.poFinal}</div>
-          <Link to="/po?status=final" className="kecil">Ekspor</Link></div>
+          <Link to="/po?status=draft" className="kecil">Ekspor</Link></div>
+        <div className="kartu"><div className="kecil">PO sudah diekspor</div><div className="angka">{r.poFinal}</div>
+          <Link to="/po?status=diekspor" className="kecil">Lihat</Link></div>
       </div>
 
       <div className="kartu">

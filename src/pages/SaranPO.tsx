@@ -370,7 +370,7 @@ export default function SaranPO() {
           <button disabled={proses || jumlahDipilih === 0} onClick={buatDraft}>
             {proses ? "Membuat…" : `Buat draft PO (${[...perPabrik.values()].filter((d) => d.some((b) => b.pilih && b.qty > 0)).length} pabrik, ${jumlahDipilih} barang)`}
           </button>
-          <span className="kecil">Draft bisa diubah dulu sebelum difinalkan dan diekspor ke Accurate.</span>
+          <span className="kecil">Draft bisa diubah dulu sebelum diekspor ke Accurate.</span>
         </div>
       )}
     </>

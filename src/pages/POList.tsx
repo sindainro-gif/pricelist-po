@@ -39,8 +39,8 @@ export default function POList() {
 
   async function mulaiEkspor() {
     const ids = [...pilih];
-    const tidakFinal = daftar.filter((p) => pilih.has(p.id) && p.status === "draft");
-    if (tidakFinal.length) { setPesan(`Finalkan dulu: ${tidakFinal.map((p) => p.nomor).join(", ")}`); return; }
+    const kosong = daftar.filter((p) => pilih.has(p.id) && !p.po_detail.length);
+    if (kosong.length) { setPesan(`PO tanpa barang tidak bisa diekspor: ${kosong.map((p) => p.nomor).join(", ")}`); return; }
     const m = await periksaPO(ids);
     if (m.kosongKode.length || m.tanpaPemasok.length || m.barangBaru.length) { setMasalah(m); return; }
     await jalankanEkspor(ids);
@@ -65,24 +65,12 @@ export default function POList() {
     } catch (e: any) { setPesan(e.message); }
   }
 
-  async function finalkanTerpilih() {
-    const draft = daftar.filter((p) => pilih.has(p.id) && p.status === "draft");
-    const kosong = draft.filter((p) => !p.po_detail.length);
-    if (kosong.length) { setPesan(`PO tanpa barang tidak bisa difinalkan: ${kosong.map((p) => p.nomor).join(", ")}`); return; }
-    try {
-      cek(await supabase.from("po").update({ status: "final" }).in("id", draft.map((p) => p.id)));
-      setPesan(`${draft.length} PO difinalkan.`);
-      muat();
-    } catch (e: any) { setPesan(e.message); }
-  }
-
-  const adaDraft = daftar.some((p) => pilih.has(p.id) && p.status === "draft");
   const total = (p: any) => p.po_detail.reduce((t: number, d: any) => t + hargaNet(d.harga, d.diskon) * d.qty, 0);
 
   return (
     <>
       <div className="kepala">
-        <div><h1>Daftar PO</h1><p>Draft → Final → Diekspor ke Accurate</p></div>
+        <div><h1>Daftar PO</h1><p>Draft → Diekspor ke Accurate</p></div>
         <div className="baris">
           <select value={pabrikBaru} onChange={(e) => { setPabrikBaru(e.target.value); setDbBaru(""); }}>
             <option value="">PO manual untuk pabrik…</option>
@@ -98,7 +86,7 @@ export default function POList() {
         </div>
       </div>
 
-      {dibuat && <div className="sukses" style={{ marginBottom: 12 }}>{dibuat} draft PO dibuat dari SO. Periksa, lalu finalkan.</div>}
+      {dibuat && <div className="sukses" style={{ marginBottom: 12 }}>{dibuat} draft PO dibuat dari SO. Periksa, lalu ekspor ke Accurate.</div>}
       {pesan && <div className="peringatan" style={{ marginBottom: 12 }}>{pesan}</div>}
 
       {masalah && (
@@ -121,12 +109,11 @@ export default function POList() {
       )}
 
       <div className="kartu baris">
-        {["", "draft", "final", "diekspor"].map((s) => (
+        {["", "draft", "diekspor"].map((s) => (
           <button key={s} className={status === s ? "" : "kedua"} onClick={() => setParams(s ? { status: s } : {})}>{s || "Semua"}</button>
         ))}
         <span style={{ flex: 1 }} />
         <button className="bahaya" disabled={!pilih.size} onClick={hapusTerpilih}>Hapus {pilih.size || ""} PO</button>
-        <button className="kedua" disabled={!adaDraft} onClick={finalkanTerpilih}>Finalkan draft terpilih</button>
         <button disabled={!pilih.size} onClick={mulaiEkspor}>Ekspor {pilih.size || ""} PO ke Accurate</button>
       </div>
 
