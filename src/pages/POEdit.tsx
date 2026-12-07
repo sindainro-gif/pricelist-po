@@ -24,7 +24,7 @@ export default function POEdit() {
     setPo(p);
     const [pb, b, h, d] = await Promise.all([
       supabase.from("pabrik").select("*").eq("id", p.pabrik_id).single(),
-      ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").eq("pabrik_id", p.pabrik_id).eq("aktif", true).order("nama").range(a, z)),
+      ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").eq("pabrik_id", p.pabrik_id).order("nama").range(a, z)),
       hargaBerlaku(p.tanggal),
       supabase.from("po_detail").select("*, po_sumber(*)").eq("po_id", id).order("id"),
     ]);
@@ -41,7 +41,7 @@ export default function POEdit() {
   const bisaUbah = po?.status === "draft";
 
   const hasilCari = cari.length >= 2
-    ? barang.filter((b) => !baris.some((x) => x.barang_id === b.id) &&
+    ? barang.filter((b) => b.aktif && !baris.some((x) => x.barang_id === b.id) &&
         `${b.nama} ${b.kode_pabrik ?? ""} ${b.kode_accurate ?? ""}`.toLowerCase().includes(cari.toLowerCase())).slice(0, 10)
     : [];
 

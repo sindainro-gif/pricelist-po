@@ -38,7 +38,7 @@ export default function BarangPage() {
 
   const tampil = barang.filter((b) =>
     (!filterPabrik || b.pabrik_id === Number(filterPabrik)) &&
-    (!filterStatus || b.status_accurate === filterStatus) &&
+    (!filterStatus || (filterStatus === "discontinue" ? !b.aktif : b.status_accurate === filterStatus)) &&
     (!cari || `${b.nama} ${b.kode_pabrik ?? ""} ${b.kode_accurate ?? ""}`.toLowerCase().includes(cari.toLowerCase())),
   );
 
@@ -83,7 +83,14 @@ export default function BarangPage() {
     setProses(false);
   }
 
-  const belumKode = tampil.filter((b) => b.status_accurate === "belum");
+  const belumKode = tampil.filter((b) => b.status_accurate === "belum" && b.aktif);
+
+  /** Tandai barang discontinue (tidak dipesan lagi) atau aktifkan kembali. */
+  async function setAktif(b: Barang, aktif: boolean) {
+    const { error } = await supabase.from("barang").update({ aktif }).eq("id", b.id);
+    if (error) { setPesan(error.message); return; }
+    setBarang((x) => x.map((y) => (y.id === b.id ? { ...y, aktif } : y)));
+  }
 
   /** AI memasangkan barang tanpa kode Accurate (biasanya dari pricelist) dengan barang berkode di pabrik yang sama. */
   async function cocokkanAI() {
@@ -162,6 +169,7 @@ export default function BarangPage() {
           <option value="belum">Belum punya kode</option>
           <option value="baru">Kode baru, belum di Accurate</option>
           <option value="ada">Sudah ada di Accurate</option>
+          <option value="discontinue">Discontinue</option>
         </select>
         <input placeholder="Cari nama / kode" value={cari} onChange={(e) => setCari(e.target.value)} />
         <span className="kecil">{tampil.length} barang</span>
@@ -247,10 +255,12 @@ export default function BarangPage() {
                     <input value={(e.kode_accurate ?? b.kode_accurate ?? "") as string}
                       onChange={(ev) => ubah("kode_accurate", ev.target.value)} />
                   </td>
-                  <td><span className={`lencana ${b.status_accurate}`}>{b.status_accurate}</span></td>
+                  <td><span className={`lencana ${b.status_accurate}`}>{b.status_accurate}</span>
+                    {!b.aktif && <div><span className="lencana belum">discontinue</span></div>}</td>
                   <td>
                     {edit[b.id] ? <button className="kecil" onClick={() => simpanBaris(b)}>Simpan</button>
-                      : b.status_accurate === "belum" ? <button className="kecil kedua" disabled={proses} onClick={() => buatKode([b])}>Buat kode</button> : null}
+                      : b.status_accurate === "belum" && b.aktif ? <button className="kecil kedua" disabled={proses} onClick={() => buatKode([b])}>Buat kode</button> : null}
+                    <div><button className="tautan kecil" onClick={() => setAktif(b, !b.aktif)}>{b.aktif ? "Discontinue" : "Aktifkan lagi"}</button></div>
                   </td>
                 </tr>
               );

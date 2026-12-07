@@ -143,7 +143,7 @@ export default function SaranPO() {
 
       const perKode = new Map(barang.filter((b) => b.kode_accurate).map((b) => [b.kode_accurate!, b]));
       const saran = hitungSaran(so.map((s) => ({ ...s, nomor: s.nomor ?? "", qty: Number(s.qty) })), new Map(), new Map(), kurangiStok ? stokPerKode : undefined);
-      setBaris(saran.filter((s) => s.kurang > 0).map((s) => ({ ...s, barang: perKode.get(s.kode) ?? null, pilih: perKode.has(s.kode), qty: s.kurang })));
+      setBaris(saran.filter((s) => s.kurang > 0).map((s) => ({ ...s, barang: perKode.get(s.kode) ?? null, pilih: !!perKode.get(s.kode)?.aktif, qty: s.kurang })));
     } catch (e: any) {
       setGalat(e.message);
     }
@@ -159,6 +159,13 @@ export default function SaranPO() {
     return m;
   }, [baris]);
   const tidakDikenal = baris.filter((b) => !b.barang);
+
+  /** Tandai barang discontinue dari Saran PO; barang discontinue tidak dicentang untuk PO. */
+  async function tandaiDiscontinue(br: Barang, discontinue: boolean) {
+    const { error } = await supabase.from("barang").update({ aktif: !discontinue }).eq("id", br.id);
+    if (error) { setGalat(error.message); return; }
+    setBaris((x) => x.map((b) => (b.barang?.id === br.id ? { ...b, barang: { ...br, aktif: !discontinue }, pilih: !discontinue } : b)));
+  }
 
   /** Barang ber-harga di pabrik yang sama, untuk dipilih sebagai harga barang yang belum punya harga (tanpa kode dulu). */
   const pilihanHarga = (pabrikId: number, kecuali: number): PilihanHarga[] => semuaBarang
@@ -313,6 +320,9 @@ export default function SaranPO() {
                         <td><input type="checkbox" checked={b.pilih} onChange={(e) => ubah(b.kode, { pilih: e.target.checked })} /></td>
                         <td>{b.kode}</td>
                         <td>{b.barang!.nama}
+                          {!b.barang!.aktif && <span className="lencana belum" style={{ marginLeft: 6 }}>discontinue</span>}
+                          <button className="tautan kecil" style={{ marginLeft: 6 }} onClick={() => tandaiDiscontinue(b.barang!, b.barang!.aktif)}>
+                            {b.barang!.aktif ? "tandai discontinue" : "aktifkan lagi"}</button>
                           {h?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {h.keterangan}</div>}</td>
                         <td className="angka">{fmtQty(b.total_so)}</td>
                         <td className="angka">{(() => { const st = stokColy(stok.get(`${db}|${b.kode}`)); return st == null ? <span className="kecil">-</span> : fmtQty(st); })()}</td>
