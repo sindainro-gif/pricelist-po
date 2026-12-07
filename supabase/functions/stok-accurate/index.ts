@@ -80,7 +80,7 @@ Deno.serve(async (req) => {
 
     while (hal <= jumlahHalaman) {
       const q = new URLSearchParams({
-        fields: "no,name,availableToSell,ratio2,unit1,unit2,suspended",
+        fields: "no,name,availableToSell,ratio2,unit1,unit2,suspended,unitPrice,unit2Price",
         "sp.page": String(hal),
         "sp.pageSize": "100",
       });
@@ -95,6 +95,9 @@ Deno.serve(async (req) => {
         satuan_dasar: x.unit1?.name ?? null,
         satuan_besar: x.unit2?.name ?? null,
         nonaktif: x.suspended === true,
+        // harga jual default per coly: harga satuan #2, atau harga satuan dasar x rasio
+        harga_jual: Number(x.unit2Price) > 0 ? Number(x.unit2Price)
+          : Number(x.unitPrice) > 0 ? Number(x.unitPrice) * (Number(x.ratio2) || 1) : null,
         diambil_at: waktuSync,
       }));
       if (rows.length) {
