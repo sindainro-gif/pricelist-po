@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ambilSemua, hargaBerlaku, supabase, type Barang, type HargaBerlaku, type Pabrik } from "../lib/supabase";
-import { fmtHargaSatuan, fmtQty, fmtRp, hargaNet, hargaPerSatuan } from "../lib/util";
+import { fmtHargaSatuan, fmtQty, fmtRp, hargaNet, hargaPerSatuan, potong } from "../lib/util";
 import { bacaStok, stokColy, type Stok } from "../lib/stok";
 
 export default function BarangPage() {
@@ -14,6 +14,9 @@ export default function BarangPage() {
   const [edit, setEdit] = useState<Record<number, Partial<Barang>>>({});
   const [pesan, setPesan] = useState("");
   const [proses, setProses] = useState(false);
+  // hasil pencocokan AI: barang tanpa kode (sumber) -> barang berkode (tujuan)
+  const [usulan, setUsulan] = useState<{ sumber: Barang; tujuan: Barang; yakin: string; alasan: string; pilih: boolean }[] | null>(null);
+  const [infoAI, setInfoAI] = useState("");
 
   const filterPabrik = params.get("pabrik") ?? "";
   const filterStatus = params.get("status") ?? "";
@@ -82,6 +85,67 @@ export default function BarangPage() {
 
   const belumKode = tampil.filter((b) => b.status_accurate === "belum");
 
+  /** AI memasangkan barang tanpa kode Accurate (biasanya dari pricelist) dengan barang berkode di pabrik yang sama. */
+  async function cocokkanAI() {
+    const pid = Number(filterPabrik);
+    const sumber = barang.filter((b) => b.pabrik_id === pid && !b.kode_accurate);
+    const kandidat = barang.filter((b) => b.pabrik_id === pid && b.kode_accurate);
+    if (!sumber.length || !kandidat.length) return;
+    setPesan(""); setUsulan(null);
+    const hasil: { sumber: Barang; tujuan: Barang; yakin: string; alasan: string; pilih: boolean }[] = [];
+    try {
+      const kelompok = potong(sumber, 60);
+      for (const [n, k] of kelompok.entries()) {
+        setInfoAI(`AI mencocokkan ${sumber.length} barang… (${n + 1}/${kelompok.length})`);
+        const { data, error } = await supabase.functions.invoke("cocokkan-barang", {
+          body: {
+            pabrik: pabrikMap.get(pid)?.nama,
+            baris: k.map((b, i) => ({ i, kode: b.kode_pabrik, nama: b.nama, isi_per_coly: b.isi_per_coly, isi_satuan: b.isi_satuan })),
+            kandidat: kandidat.map((b) => ({ id: b.id, kode_accurate: b.kode_accurate, nama: b.nama, isi_per_coly: b.isi_per_coly, isi_satuan: b.isi_satuan })),
+          },
+        });
+        if (error) {
+          let m = error.message;
+          try { m = (await (error as any).context.json()).error ?? m; } catch { /* biarkan */ }
+          throw new Error(m);
+        }
+        for (const c of data.cocok) {
+          const t = kandidat.find((x) => x.id === c.barang_id);
+          if (t) hasil.push({ sumber: k[c.i], tujuan: t, yakin: c.yakin, alasan: c.alasan, pilih: c.yakin === "tinggi" });
+        }
+      }
+      // satu barang berkode hanya untuk satu barang tanpa kode
+      const peringkat: Record<string, number> = { tinggi: 3, sedang: 2, rendah: 1 };
+      const terbaik = new Map<number, (typeof hasil)[number]>();
+      for (const h of hasil) { const l = terbaik.get(h.tujuan.id); if (!l || peringkat[h.yakin] > peringkat[l.yakin]) terbaik.set(h.tujuan.id, h); }
+      const akhir = [...terbaik.values()].sort((a, b) => peringkat[b.yakin] - peringkat[a.yakin] || a.sumber.nama.localeCompare(b.sumber.nama));
+      setUsulan(akhir);
+      setInfoAI(`AI menemukan ${akhir.length} pasangan dari ${sumber.length} barang tanpa kode. Yang "tinggi" sudah dicentang; cek yang lain sebelum menggabungkan.`);
+    } catch (e: any) {
+      setInfoAI("");
+      setPesan(`Pencocokan AI gagal: ${e.message}`);
+    }
+  }
+
+  async function gabungkanUsulan() {
+    const pilih = (usulan ?? []).filter((u) => u.pilih);
+    setProses(true);
+    let ok = 0;
+    for (const u of pilih) {
+      const { error } = await supabase.rpc("gabung_barang", { p_sumber: u.sumber.id, p_tujuan: u.tujuan.id });
+      if (error) { setPesan(`Gagal menggabung ${u.sumber.nama}: ${error.message}`); break; }
+      ok++;
+    }
+    setProses(false);
+    setUsulan(null);
+    setInfoAI(`${ok} barang digabung: harga pricelist sekarang menempel ke barang berkode Accurate.`);
+    muat();
+  }
+
+  const pidFilter = Number(filterPabrik);
+  const jumlahTanpaKode = filterPabrik ? barang.filter((b) => b.pabrik_id === pidFilter && !b.kode_accurate).length : 0;
+  const jumlahBerkode = filterPabrik ? barang.filter((b) => b.pabrik_id === pidFilter && b.kode_accurate).length : 0;
+
   return (
     <>
       <div className="kepala">
@@ -108,6 +172,42 @@ export default function BarangPage() {
         )}
       </div>
       {pesan && <div className="peringatan" style={{ marginBottom: 12 }}>{pesan}</div>}
+
+      {filterPabrik && jumlahTanpaKode > 0 && jumlahBerkode > 0 && (
+        <div className="kartu">
+          <h3>{jumlahTanpaKode} barang tanpa kode Accurate di {pabrikMap.get(pidFilter)?.nama}</h3>
+          <p className="kecil">Biasanya barang dari pricelist yang namanya beda dengan di Accurate, sehingga harganya tidak tersambung ke kode yang dipakai SO.
+            AI bisa memasangkannya dengan {jumlahBerkode} barang berkode di pabrik ini; setelah digabung, harga pindah ke barang berkode.</p>
+          <div className="baris">
+            <button className="kedua" disabled={proses || infoAI.startsWith("AI mencocokkan")} onClick={cocokkanAI}>Cocokkan dengan AI</button>
+            {infoAI && <span className="kecil">{infoAI}</span>}
+          </div>
+          {usulan && usulan.length > 0 && (
+            <>
+              <div className="gulir" style={{ marginTop: 10 }}>
+                <table>
+                  <thead><tr><th></th><th>Barang tanpa kode (pricelist)</th><th>→ Barang berkode (Accurate)</th><th>Keyakinan</th><th>Alasan</th></tr></thead>
+                  <tbody>
+                    {usulan.map((u, i) => (
+                      <tr key={u.sumber.id}>
+                        <td><input type="checkbox" checked={u.pilih} onChange={(e) => setUsulan(usulan.map((x, j) => (j === i ? { ...x, pilih: e.target.checked } : x)))} /></td>
+                        <td>{u.sumber.nama}{u.sumber.kode_pabrik && <span className="kecil"> · {u.sumber.kode_pabrik}</span>}
+                          {harga.get(u.sumber.id) && <div className="kecil">harga {fmtRp(harga.get(u.sumber.id)!.harga)}</div>}</td>
+                        <td><b className="kecil">{u.tujuan.kode_accurate}</b> {u.tujuan.nama}</td>
+                        <td><span className={`lencana ${u.yakin === "tinggi" ? "ada" : u.yakin === "sedang" ? "baru" : "belum"}`}>{u.yakin}</span></td>
+                        <td className="kecil">{u.alasan}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <button style={{ marginTop: 10 }} disabled={proses || !usulan.some((u) => u.pilih)} onClick={gabungkanUsulan}>
+                {proses ? "Menggabungkan…" : `Gabungkan ${usulan.filter((u) => u.pilih).length} barang yang dicentang`}
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="kartu gulir">
         <table>
