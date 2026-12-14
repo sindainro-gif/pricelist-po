@@ -115,7 +115,7 @@ export default function SaranPO() {
   const [semuaBarang, setSemuaBarang] = useState<Barang[]>([]);
   const [kurangiStok, setKurangiStok] = useState(true);
   /** kurangi dengan qty yang masih dipesan di PO Accurate (belum diterima) */
-  const [kurangiPO, setKurangiPO] = useState(true);
+  const [kurangiPO, setKurangiPO] = useState(false);
   /** pabrik yang daftar barangnya sedang ditampilkan (default tertutup supaya ringkas) */
   const [terbuka, setTerbuka] = useState<Set<string>>(new Set());
   /** barang SO dari pabrik yang PO-nya dibuat di database lain (dipesan lewat SO internal di database itu) */
