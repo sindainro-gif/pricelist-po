@@ -12,20 +12,25 @@ export interface Stok {
   nonaktif: boolean;
   /** harga jual default di Accurate per satuan besar (Coly) */
   harga_jual: number | null;
+  /** qty di PO Accurate yang belum diterima (satuan dasar) */
+  dipesan: number;
   diambil_at: string;
 }
 
 /** Stok bisa dijual dalam satuan besar (Coly). Tanpa rasio, pakai satuan dasar apa adanya. */
 export const stokColy = (s: Stok | undefined) => (s ? (s.rasio ? s.tersedia / s.rasio : s.tersedia) : null);
 
+/** Qty yang sedang dipesan (PO Accurate belum diterima) dalam coly. */
+export const dipesanColy = (s: Stok | undefined) => (s ? (s.rasio ? s.dipesan / s.rasio : s.dipesan) : 0);
+
 /** Stok tersimpan, dengan kunci "database|KODE". */
 export async function bacaStok(db?: DB): Promise<Map<string, Stok>> {
   const rows = await ambilSemua<Stok>((a, z) => {
-    let q = supabase.from("stok_accurate").select("database_accurate, kode, nama, tersedia, rasio, satuan_dasar, satuan_besar, nonaktif, harga_jual, diambil_at");
+    let q = supabase.from("stok_accurate").select("database_accurate, kode, nama, tersedia, rasio, satuan_dasar, satuan_besar, nonaktif, harga_jual, dipesan, diambil_at");
     if (db) q = q.eq("database_accurate", db);
     return q.range(a, z);
   });
-  return new Map(rows.map((r) => [`${r.database_accurate}|${r.kode}`, { ...r, tersedia: Number(r.tersedia), rasio: r.rasio == null ? null : Number(r.rasio), harga_jual: r.harga_jual == null ? null : Number(r.harga_jual) }]));
+  return new Map(rows.map((r) => [`${r.database_accurate}|${r.kode}`, { ...r, tersedia: Number(r.tersedia), rasio: r.rasio == null ? null : Number(r.rasio), harga_jual: r.harga_jual == null ? null : Number(r.harga_jual), dipesan: Number(r.dipesan ?? 0) }]));
 }
 
 /** Waktu ambil stok terakhir per database. */

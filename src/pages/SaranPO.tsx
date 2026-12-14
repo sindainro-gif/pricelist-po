@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { ambilSemua, cek, DATABASES, hargaBerlaku, kodeDi, petaKode, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
 import { bulatkanKelipatan, hitungBonus, fmtQty, gabungDiskon, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
-import { bacaStok, stokColy, type Stok } from "../lib/stok";
+import { bacaStok, dipesanColy, stokColy, type Stok } from "../lib/stok";
 
 interface Upload { id: number; created_at: string; jenis: string }
 interface Baris extends SaranBarang { barang: Barang | null; pilih: boolean; qty: number }
@@ -114,13 +114,17 @@ export default function SaranPO() {
   const [stok, setStok] = useState<Map<string, Stok>>(new Map());
   const [semuaBarang, setSemuaBarang] = useState<Barang[]>([]);
   const [kurangiStok, setKurangiStok] = useState(true);
+  /** kurangi dengan qty yang masih dipesan di PO Accurate (belum diterima) */
+  const [kurangiPO, setKurangiPO] = useState(true);
+  /** barang SO dari pabrik yang PO-nya dibuat di database lain (dipesan lewat SO internal di database itu) */
+  const [dbLain, setDbLain] = useState<{ pabrik: string; db: string; barang: number }[]>([]);
   /** pabrik yang tidak dibuatkan draft PO (centang pabrik dilepas) */
   const [lewatiPabrik, setLewatiPabrik] = useState<Set<number>>(new Set());
   const ikut = (pid: number) => !lewatiPabrik.has(pid);
   const centangPabrik = (pid: number, on: boolean) =>
     setLewatiPabrik((s) => { const x = new Set(s); if (on) x.delete(pid); else x.add(pid); return x; });
 
-  useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db, kurangiStok]);
+  useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db, kurangiStok, kurangiPO]);
 
   async function muat() {
     setMemuat(true);
@@ -146,12 +150,29 @@ export default function SaranPO() {
       const st = await bacaStok(); // dua database: PO pabrik tertentu dibuat di database lain
       setStok(st);
       const stokPerKode = new Map([...st.values()].filter((x) => x.database_accurate === db).map((x) => [x.kode, stokColy(x) ?? 0]));
+      // PO Accurate yang belum diterima (coly utuh) ikut menutup SO
+      const dipesanPerKode = new Map([...st.values()].filter((x) => x.database_accurate === db && x.dipesan > 0)
+        .map((x) => [x.kode, Math.floor(dipesanColy(x) + 1e-9)]));
 
       // kode SO adalah kode di database ini; kode yang sama bisa berarti barang lain di database lain
       const perId = new Map(barang.map((b) => [b.id, b]));
       const perKode = new Map([...peta].flatMap(([kode, id]) => (perId.has(id) ? [[kode, perId.get(id)!] as const] : [])));
-      const saran = hitungSaran(so.map((s) => ({ ...s, nomor: s.nomor ?? "", qty: Number(s.qty) })), new Map(), new Map(), kurangiStok ? stokPerKode : undefined);
-      setBaris(saran.filter((s) => s.kurang > 0).map((s) => {
+      const saran = hitungSaran(so.map((s) => ({ ...s, nomor: s.nomor ?? "", qty: Number(s.qty) })),
+        kurangiPO ? dipesanPerKode : new Map(), new Map(), kurangiStok ? stokPerKode : undefined);
+      // pabrik yang PO-nya dibuat di database lain tidak dipesan dari SO database ini:
+      // database ini membeli dari database lain, dan kebutuhannya sudah ada di SO database itu
+      const dbBeli = (br: Barang | null | undefined) => (br ? pb.find((p) => p.id === br.pabrik_id)?.database_pembelian ?? db : db);
+      const lain = new Map<string, { pabrik: string; db: string; barang: number }>();
+      for (const s of saran) {
+        const br = perKode.get(s.kode);
+        if (!br || s.kurang <= 0 || dbBeli(br) === db) continue;
+        const p = pb.find((x) => x.id === br.pabrik_id)!;
+        const x = lain.get(p.nama) ?? { pabrik: p.nama, db: dbBeli(br), barang: 0 };
+        x.barang++;
+        lain.set(p.nama, x);
+      }
+      setDbLain([...lain.values()].sort((a, b) => a.pabrik.localeCompare(b.pabrik)));
+      setBaris(saran.filter((s) => s.kurang > 0 && dbBeli(perKode.get(s.kode)) === db).map((s) => {
         const br = perKode.get(s.kode) ?? null;
         // pabrik dengan promo "beli 10 bonus 1": qty dibulatkan ke kelipatan terdekat
         const kelipatan = br ? pb.find((p) => p.id === br.pabrik_id)?.kelipatan : null;
@@ -282,11 +303,15 @@ export default function SaranPO() {
   return (
     <>
       <div className="kepala">
-        <div><h1>Saran PO</h1><p>Qty PO = SO belum terpenuhi. PO lama di Accurate diganti PO baru. Satu draft PO per pabrik, menggabungkan semua SO.</p></div>
+        <div><h1>Saran PO</h1><p>Qty PO = SO belum terpenuhi − stok − yang masih dipesan di PO Accurate. Satu draft PO per pabrik, menggabungkan semua SO.
+          Data stok & PO berjalan diambil saat Ambil stok.</p></div>
         <div className="baris">
           <select value={db} onChange={(e) => setDb(e.target.value as DB)}>{DATABASES.map((d) => <option key={d}>{d}</option>)}</select>
           <label className="baris kecil" title="Stok bisa dijual di Accurate (coly utuh) ikut menutup SO">
             <input type="checkbox" checked={kurangiStok} onChange={(e) => setKurangiStok(e.target.checked)} /> Kurangi dengan stok Accurate
+          </label>
+          <label className="baris kecil" title="Qty di PO Accurate yang belum diterima (coly utuh) ikut menutup SO. Lepas centang kalau PO lama akan dihapus dan diganti.">
+            <input type="checkbox" checked={kurangiPO} onChange={(e) => setKurangiPO(e.target.checked)} /> Kurangi dengan PO yang masih berjalan
           </label>
           <button className="kedua" onClick={muat}>Hitung ulang</button>
         </div>
@@ -302,6 +327,13 @@ export default function SaranPO() {
       {memuat && <div className="kartu">Menghitung…</div>}
       {!memuat && !upload.so && <div className="kartu">Belum ada data SO untuk database {db}. <Link to="/accurate">Upload SO dari Accurate</Link>.</div>}
       {!memuat && upload.so && baris.length === 0 && <div className="sukses">Semua SO sudah tertutup PO. Tidak ada yang perlu dipesan.</div>}
+
+      {dbLain.length > 0 && (
+        <div className="kartu kecil">
+          Tidak dihitung di sini karena PO-nya dibuat di database lain (database ini membeli dari sana, kebutuhannya sudah ada di SO database itu):{" "}
+          {dbLain.map((x) => `${x.pabrik} (${x.barang} barang → ${x.db})`).join(", ")}.
+        </div>
+      )}
 
       {tidakDikenal.length > 0 && (
         <div className="kartu">
@@ -373,7 +405,7 @@ export default function SaranPO() {
               <b>Total {fmtRp(total)}</b>
             </div>
             <table>
-              <thead><tr><th></th><th>Kode</th><th>Nama</th><th className="angka">SO</th><th className="angka" title="Stok bisa dijual di Accurate (coly)">Stok</th>
+              <thead><tr><th></th><th>Kode</th><th>Nama</th><th className="angka">SO</th><th className="angka" title="Stok bisa dijual di Accurate (coly)">Stok</th><th className="angka" title="Sudah dipesan di PO Accurate, belum diterima (coly)">Dipesan</th>
                 <th className="angka">Kurang</th><th className="angka">Qty PO</th><th className="angka">Harga net</th><th className="angka">Subtotal</th><th>SO / pelanggan</th></tr></thead>
               <tbody>
                 {daftar.map((b) => {
@@ -392,6 +424,7 @@ export default function SaranPO() {
                           {h?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {h.keterangan}</div>}</td>
                         <td className="angka">{fmtQty(b.total_so)}</td>
                         <td className="angka">{(() => { const st = stokColy(stok.get(`${db}|${b.kode}`)); return st == null ? <span className="kecil">-</span> : fmtQty(st); })()}</td>
+                        <td className="angka">{b.po_accurate ? fmtQty(b.po_accurate) : <span className="kecil">-</span>}</td>
                         <td className="angka">{fmtQty(b.kurang)}</td>
                         <td style={{ width: 80 }}><input type="number" min={0} step={p.kelipatan ?? 1} value={b.qty} onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} />
                           {hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan))} bonus</div>}
@@ -410,7 +443,7 @@ export default function SaranPO() {
                       </tr>
                       {buka.has(b.kode) && b.so.map((s) => (
                         <tr key={b.kode + s.so_nomor} className="kecil">
-                          <td></td><td colSpan={2}>{s.so_nomor} · {fmtTanggal(s.tanggal)}</td><td colSpan={3}>{s.pelanggan}</td>
+                          <td></td><td colSpan={2}>{s.so_nomor} · {fmtTanggal(s.tanggal)}</td><td colSpan={4}>{s.pelanggan}</td>
                           <td className="angka">{fmtQty(s.qty_kurang)}</td><td colSpan={3}></td>
                         </tr>
                       ))}
