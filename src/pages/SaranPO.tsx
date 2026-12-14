@@ -116,6 +116,8 @@ export default function SaranPO() {
   const [kurangiStok, setKurangiStok] = useState(true);
   /** kurangi dengan qty yang masih dipesan di PO Accurate (belum diterima) */
   const [kurangiPO, setKurangiPO] = useState(true);
+  /** pabrik yang daftar barangnya sedang ditampilkan (default tertutup supaya ringkas) */
+  const [terbuka, setTerbuka] = useState<Set<number>>(new Set());
   /** barang SO dari pabrik yang PO-nya dibuat di database lain (dipesan lewat SO internal di database itu) */
   const [dbLain, setDbLain] = useState<{ pabrik: string; db: string; barang: number }[]>([]);
   /** pabrik yang tidak dibuatkan draft PO (centang pabrik dilepas) */
@@ -386,72 +388,123 @@ export default function SaranPO() {
         );
       })()}
 
-      {[...perPabrik.entries()].map(([pid, daftar]) => {
+      {perPabrik.size > 0 && (() => {
+        // ringkasan semua pabrik yang dicentang
+        let jmlBarang = 0, jmlColy = 0, totalRp = 0, tanpaHarga = 0;
+        for (const [pid, daftar] of perPabrik) {
+          if (!ikut(pid)) continue;
+          const p = pabrik.find((x) => x.id === pid);
+          for (const b of daftar) {
+            if (!b.pilih || b.qty <= 0) continue;
+            const h = harga.get(b.barang!.id);
+            jmlBarang++; jmlColy += b.qty;
+            if (h && p) totalRp += hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) * b.qty; else tanpaHarga++;
+          }
+        }
+        return (
+          <div className="kartu ringkasan">
+            <div><div className="kecil">Pabrik</div><b>{pabrikDipilih} / {perPabrik.size}</b></div>
+            <div><div className="kecil">Barang dipilih</div><b>{jmlBarang}</b></div>
+            <div><div className="kecil">Total coly</div><b>{fmtQty(jmlColy)}</b></div>
+            <div><div className="kecil">Total</div><b>{fmtRp(totalRp)}</b></div>
+            {tanpaHarga > 0 && <div><div className="kecil">Belum ada harga</div><b style={{ color: "var(--merah)" }}>{tanpaHarga} barang</b></div>}
+            <span style={{ flex: 1 }} />
+            <button className="kedua kecil" onClick={() => setTerbuka(new Set(perPabrik.keys()))}>Buka semua</button>
+            <button className="kedua kecil" onClick={() => setTerbuka(new Set())}>Tutup semua</button>
+          </div>
+        );
+      })()}
+
+      {[...perPabrik.entries()].sort((a, b) => (pabrik.find((x) => x.id === a[0])?.nama ?? "").localeCompare(pabrik.find((x) => x.id === b[0])?.nama ?? ""))
+        .map(([pid, daftar]) => {
         const p = pabrik.find((x) => x.id === pid);
         if (!p) return null; // data database sebelumnya, sedang dihitung ulang
-        const total = daftar.filter((b) => b.pilih).reduce((t, b) => {
-          const h = harga.get(b.barang!.id);
-          return t + (h ? hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) * b.qty : 0);
-        }, 0);
+        const netDari = (b: Baris) => { const h = harga.get(b.barang!.id); return h ? hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) : null; };
+        const dipilih = daftar.filter((b) => b.pilih && b.qty > 0);
+        const total = dipilih.reduce((t, b) => t + (netDari(b) ?? 0) * b.qty, 0);
+        const coly = dipilih.reduce((t, b) => t + b.qty, 0);
+        const tanpaHarga = dipilih.filter((b) => netDari(b) == null).length;
+        const buka1 = terbuka.has(pid);
+        const toggle = () => setTerbuka((x) => { const y = new Set(x); if (y.has(pid)) y.delete(pid); else y.add(pid); return y; });
         return (
-          <div className="kartu gulir" key={pid} style={ikut(pid) ? undefined : { opacity: 0.55 }}>
-            <div className="baris" style={{ justifyContent: "space-between" }}>
-              <h3><label className="baris" style={{ display: "inline-flex", gap: 6, cursor: "pointer" }} title="Centang untuk dibuatkan draft PO">
-                <input type="checkbox" checked={ikut(pid)} onChange={(e) => centangPabrik(pid, e.target.checked)} />{p.nama}</label>{" "}
-                <span className="kecil">({daftar.length} barang){!ikut(pid) && " · tidak dibuatkan PO"}</span>
-                {p.kelipatan && <span className="lencana baru" style={{ marginLeft: 8 }}>kelipatan {p.kelipatan}{p.bonus_per_kelipatan ? `, bonus ${p.bonus_per_kelipatan} per ${p.kelipatan}` : ""}</span>}
-                {p.diskon_tambahan && <span className="lencana baru" style={{ marginLeft: 8 }}>potongan tambahan {p.diskon_tambahan}</span>}
-                {p.database_pembelian && p.database_pembelian !== db && <span className="lencana baru" style={{ marginLeft: 8 }}>PO dibuat di {p.database_pembelian}</span>}</h3>
-              <b>Total {fmtRp(total)}</b>
+          <div className="kartu pabrik-kartu" key={pid} style={ikut(pid) ? undefined : { opacity: 0.55 }}>
+            <div className="pabrik-kepala" onClick={toggle} title={buka1 ? "Sembunyikan barang" : "Tampilkan barang"}>
+              <span className="panah">{buka1 ? "▾" : "▸"}</span>
+              <input type="checkbox" checked={ikut(pid)} title="Centang untuk dibuatkan draft PO"
+                onClick={(e) => e.stopPropagation()} onChange={(e) => centangPabrik(pid, e.target.checked)} />
+              <b className="pabrik-nama">{p.nama}</b>
+              <span className="chip">{dipilih.length}/{daftar.length} barang</span>
+              <span className="chip">{fmtQty(coly)} coly</span>
+              {tanpaHarga > 0 && <span className="chip merah">{tanpaHarga} tanpa harga</span>}
+              {p.kelipatan && <span className="chip kuning">beli {p.kelipatan}{p.bonus_per_kelipatan ? ` bonus ${p.bonus_per_kelipatan}` : ""}</span>}
+              {p.diskon_tambahan && <span className="chip kuning">potongan {p.diskon_tambahan}</span>}
+              {!ikut(pid) && <span className="chip">tidak dibuatkan PO</span>}
+              <span style={{ flex: 1 }} />
+              <b className="pabrik-total">{fmtRp(total)}</b>
             </div>
-            <table>
-              <thead><tr><th></th><th>Kode</th><th>Nama</th><th className="angka">SO</th><th className="angka" title="Stok bisa dijual di Accurate (coly)">Stok</th><th className="angka" title="Sudah dipesan di PO Accurate, belum diterima (coly)">Dipesan</th>
-                <th className="angka">Kurang</th><th className="angka">Qty PO</th><th className="angka">Harga net</th><th className="angka">Subtotal</th><th>SO / pelanggan</th></tr></thead>
-              <tbody>
-                {daftar.map((b) => {
-                  const h = harga.get(b.barang!.id);
-                  const net = h ? hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) : null;
-                  return (
-                    <Fragment key={b.kode}>
-                      <tr>
-                        <td><input type="checkbox" checked={b.pilih} disabled={nonaktifDiAccurate(b.barang!)} onChange={(e) => ubah(b.kode, { pilih: e.target.checked })} /></td>
-                        <td>{b.kode}</td>
-                        <td>{b.barang!.nama}
-                          {!b.barang!.aktif && <span className="lencana belum" style={{ marginLeft: 6 }}>discontinue</span>}
-                          {masalahAccurate(b.barang!) && <span className="lencana belum" style={{ marginLeft: 6 }} title="Tidak bisa masuk PO">{masalahAccurate(b.barang!)} di Accurate {dbPO(b.barang!)}</span>}
-                          <button className="tautan kecil" style={{ marginLeft: 6 }} onClick={() => tandaiDiscontinue(b.barang!, b.barang!.aktif)}>
-                            {b.barang!.aktif ? "tandai discontinue" : "aktifkan lagi"}</button>
-                          {h?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {h.keterangan}</div>}</td>
-                        <td className="angka">{fmtQty(b.total_so)}</td>
-                        <td className="angka">{(() => { const st = stokColy(stok.get(`${db}|${b.kode}`)); return st == null ? <span className="kecil">-</span> : fmtQty(st); })()}</td>
-                        <td className="angka">{b.po_accurate ? fmtQty(b.po_accurate) : <span className="kecil">-</span>}</td>
-                        <td className="angka">{fmtQty(b.kurang)}</td>
-                        <td style={{ width: 80 }}><input type="number" min={0} step={p.kelipatan ?? 1} value={b.qty} onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} />
-                          {hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan))} bonus</div>}
-                          {p.kelipatan && b.qty % p.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah, #c00)" }}>bukan kelipatan {p.kelipatan}</div>}</td>
-                        <td className="angka">{net == null
-                          ? <IsiHarga barangId={b.barang!.id} pabrikId={pid} pilihan={pilihanHarga(pid, b.barang!.id)}
-                              onTersimpan={(hb) => setHarga((m) => new Map(m).set(hb.barang_id, hb))}
-                              onDigabung={(sid) => setSemuaBarang((x) => x.filter((y) => y.id !== sid))} />
-                          : <>{fmtRp(net)}{h?.pricelist_id && h.berlaku_dari === "2000-01-01" && <div className="kecil">harga manual</div>}</>}</td>
-                        <td className="angka">{net == null ? "-" : fmtRp(net * b.qty)}</td>
-                        <td className="kecil">
-                          <button className="tautan kecil" onClick={() => { const s = new Set(buka); if (s.has(b.kode)) s.delete(b.kode); else s.add(b.kode); setBuka(s); }}>
-                            {b.so.length} SO {buka.has(b.kode) ? "▲" : "▼"}
-                          </button>
-                        </td>
-                      </tr>
-                      {buka.has(b.kode) && b.so.map((s) => (
-                        <tr key={b.kode + s.so_nomor} className="kecil">
-                          <td></td><td colSpan={2}>{s.so_nomor} · {fmtTanggal(s.tanggal)}</td><td colSpan={4}>{s.pelanggan}</td>
-                          <td className="angka">{fmtQty(s.qty_kurang)}</td><td colSpan={3}></td>
-                        </tr>
-                      ))}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+            {buka1 && (
+              <div className="gulir" style={{ marginTop: 10 }}>
+                <table className="tabel-saran">
+                  <thead><tr><th style={{ width: 28 }}></th><th>Barang</th>
+                    <th className="angka">SO</th><th className="angka" title="Stok bisa dijual di Accurate (coly)">Stok</th>
+                    <th className="angka" title="Sudah dipesan di PO Accurate, belum diterima (coly)">Dipesan</th><th className="angka">Kurang</th>
+                    <th className="angka" style={{ width: 90 }}>Qty PO</th><th className="angka">Harga net / coly</th><th className="angka">Subtotal</th><th></th></tr></thead>
+                  <tbody>
+                    {daftar.map((b) => {
+                      const h = harga.get(b.barang!.id);
+                      const net = netDari(b);
+                      const masalah = masalahAccurate(b.barang!);
+                      const st = stokColy(stok.get(`${db}|${b.kode}`));
+                      const nol = (x: number | null | undefined) => (x ? fmtQty(x) : <span className="redup">–</span>);
+                      return (
+                        <Fragment key={b.kode}>
+                          <tr className={b.pilih ? "" : "tidak-dipilih"}>
+                            <td><input type="checkbox" checked={b.pilih} disabled={!!masalah} onChange={(e) => ubah(b.kode, { pilih: e.target.checked })} /></td>
+                            <td>
+                              <div className="kode-kecil">{b.kode}</div>
+                              <div>{b.barang!.nama}</div>
+                              {(!b.barang!.aktif || masalah || h?.keterangan) && (
+                                <div className="baris" style={{ gap: 4, marginTop: 3 }}>
+                                  {!b.barang!.aktif && <span className="lencana belum">discontinue</span>}
+                                  {masalah && <span className="lencana belum" title="Tidak bisa masuk PO">{masalah} di Accurate {dbPO(b.barang!)}</span>}
+                                  {h?.keterangan && <span className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {h.keterangan}</span>}
+                                </div>
+                              )}
+                            </td>
+                            <td className="angka">{fmtQty(b.total_so)}</td>
+                            <td className="angka">{st == null ? <span className="redup">–</span> : nol(st)}</td>
+                            <td className="angka">{nol(b.po_accurate)}</td>
+                            <td className="angka"><b>{fmtQty(b.kurang)}</b></td>
+                            <td className="angka"><input type="number" min={0} step={p.kelipatan ?? 1} value={b.qty} style={{ width: 70, textAlign: "right" }}
+                                onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} />
+                              {hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan))} bonus</div>}
+                              {p.kelipatan && b.qty % p.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah)" }}>bukan kelipatan {p.kelipatan}</div>}</td>
+                            <td className="angka">{net == null
+                              ? <IsiHarga barangId={b.barang!.id} pabrikId={pid} pilihan={pilihanHarga(pid, b.barang!.id)}
+                                  onTersimpan={(hb) => setHarga((m) => new Map(m).set(hb.barang_id, hb))}
+                                  onDigabung={(sid) => setSemuaBarang((x) => x.filter((y) => y.id !== sid))} />
+                              : <>{fmtRp(net)}{h?.pricelist_id && h.berlaku_dari === "2000-01-01" && <div className="kecil">harga manual</div>}</>}</td>
+                            <td className="angka">{net == null ? <span className="redup">–</span> : fmtRp(net * b.qty)}</td>
+                            <td className="aksi">
+                              <button className="tautan kecil" onClick={() => { const s2 = new Set(buka); if (s2.has(b.kode)) s2.delete(b.kode); else s2.add(b.kode); setBuka(s2); }}>
+                                {b.so.length} SO {buka.has(b.kode) ? "▴" : "▾"}</button>
+                              <button className="tautan kecil redup" onClick={() => tandaiDiscontinue(b.barang!, b.barang!.aktif)}>
+                                {b.barang!.aktif ? "discontinue" : "aktifkan"}</button>
+                            </td>
+                          </tr>
+                          {buka.has(b.kode) && b.so.map((s2) => (
+                            <tr key={b.kode + s2.so_nomor} className="baris-so">
+                              <td></td><td colSpan={4}>{s2.so_nomor} · {fmtTanggal(s2.tanggal)} · {s2.pelanggan}</td>
+                              <td className="angka">{fmtQty(s2.qty_kurang)}</td><td colSpan={4}></td>
+                            </tr>
+                          ))}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         );
       })}

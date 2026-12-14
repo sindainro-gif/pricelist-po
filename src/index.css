@@ -94,3 +94,27 @@ tr.grup-kepala td { background: var(--aksen-muda); font-weight: 600; }
   .samping .grup, .samping .bawah { display: none; }
   main { padding: 16px; }
 }
+
+/* Saran PO: kartu pabrik yang bisa dilipat */
+.ringkasan { display: flex; align-items: center; gap: 28px; flex-wrap: wrap; padding: 12px 16px; }
+.ringkasan b { font-size: 17px; }
+.pabrik-kartu { padding: 0; overflow: hidden; }
+.pabrik-kepala { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; cursor: pointer; user-select: none; }
+.pabrik-kepala:hover { background: #f8fafc; }
+.pabrik-kepala .panah { width: 14px; color: var(--redup); font-size: 13px; }
+.pabrik-nama { font-size: 15px; }
+.pabrik-total { font-size: 15px; font-variant-numeric: tabular-nums; }
+.pabrik-kartu .gulir { margin: 0 !important; border-top: 1px solid var(--garis); }
+.chip { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 12px; background: #eef0f3; color: var(--redup); }
+.chip.merah { background: var(--merah-muda); color: var(--merah); }
+.chip.kuning { background: var(--kuning-muda); color: #8a6100; }
+.tabel-saran td { vertical-align: middle; }
+.tabel-saran tbody tr:hover td { background: #f8fafc; }
+.tabel-saran tr.tidak-dipilih td { color: var(--redup); background: #fcfcfd; }
+.tabel-saran tr.baris-so td { font-size: 12px; color: var(--redup); background: #fafbfc; padding-top: 4px; padding-bottom: 4px; }
+.tabel-saran td.aksi { white-space: nowrap; text-align: right; }
+.tabel-saran td.aksi button { display: block; margin-left: auto; }
+.kode-kecil { font-size: 11px; color: var(--redup); font-family: ui-monospace, monospace; }
+.redup { color: var(--redup) !important; opacity: .7; }
+.tabel-saran td.aksi button.redup { visibility: hidden; }
+.tabel-saran tbody tr:hover td.aksi button.redup { visibility: visible; }
