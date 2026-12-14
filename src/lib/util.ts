@@ -30,6 +30,34 @@ export function hitungBonus(qty: number, kelipatan: number | null | undefined, b
   return Math.floor(qty / kelipatan) * bonus;
 }
 
+/**
+ * Promo barang dari keterangan pricelist, mis. "promo 10+1" atau "beli 20 dus free 3 dus" = beli 10 bonus 1.
+ * Ini bonus barang (gratis), BUKAN potongan harga: harga beli tetap harga normal.
+ */
+export function promoBarang(keterangan: string | null | undefined): { beli: number; bonus: number } | null {
+  const t = (keterangan ?? "").toLowerCase();
+  let m = t.match(/beli\s*(\d+)[^0-9]*?(?:free|gratis|bonus|dapat)\s*(\d+)/);
+  if (!m && /promo|bonus|free|gratis|beli/.test(t)) m = t.match(/(\d+)\s*\+\s*(\d+)/);
+  if (!m) return null;
+  const beli = Number(m[1]), bonus = Number(m[2]);
+  return beli > 0 && bonus > 0 ? { beli, bonus } : null;
+}
+
+/** Aturan bonus barang: promo pabrik (mis. Vindo beli 10 bonus 1) atau promo per barang dari pricelist. */
+export function aturanBonus(pabrik: { kelipatan?: number | null; bonus_per_kelipatan?: number | null } | null | undefined,
+  keterangan: string | null | undefined): { beli: number; bonus: number } | null {
+  if (pabrik?.kelipatan && pabrik.bonus_per_kelipatan) return { beli: pabrik.kelipatan, bonus: pabrik.bonus_per_kelipatan };
+  return promoBarang(keterangan);
+}
+
+/** Teks bonus untuk qty tertentu: "+1 bonus", atau berapa coly lagi supaya dapat promo. */
+export function infoBonus(qty: number, aturan: { beli: number; bonus: number } | null): { bonus: number; teks: string } | null {
+  if (!aturan || !(qty > 0)) return null;
+  const bonus = Math.floor(qty / aturan.beli) * aturan.bonus;
+  if (bonus > 0) return { bonus, teks: `+${bonus} bonus (promo ${aturan.beli}+${aturan.bonus})` };
+  return { bonus: 0, teks: `${aturan.beli - qty} coly lagi untuk promo ${aturan.beli}+${aturan.bonus}` };
+}
+
 export function normalDiskon(diskon: unknown): string {
   return parseDiskon(String(diskon ?? "")).join("+");
 }

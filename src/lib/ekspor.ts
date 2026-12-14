@@ -1,6 +1,6 @@
 import { ambilSemua, cek, hargaBerlaku, kodeDi, supabase, type Barang, type Pabrik } from "./supabase";
 import * as XLSX from "xlsx";
-import { fmtTanggal, hargaNet, hitungBonus, parseDiskon, unduhXlsx } from "./util";
+import { aturanBonus, fmtTanggal, hargaNet, parseDiskon, unduhXlsx } from "./util";
 import { KOLOM_IMPOR_PO } from "./templateAccurate";
 
 async function pengaturan<T>(kunci: string): Promise<T> {
@@ -73,8 +73,9 @@ export async function eksporPO(poIds: number[]): Promise<string[]> {
   // barang non-aktif atau tidak ada di Accurate ditolak saat impor, jadi tidak dimasukkan ke file
   const periksa = await pemeriksaAccurate();
   const dilewati: string[] = [];
+  const hargaKini = await hargaBerlaku(); // keterangan promo per barang, mis. "promo 10+1"
   const pos = cek(await supabase.from("po")
-    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, kode_db, status_accurate, nama, pabrik(nama, kelipatan, bonus_per_kelipatan)), po_sumber(so_nomor))")
+    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(id, kode_accurate, kode_db, status_accurate, nama, pabrik(nama, kelipatan, bonus_per_kelipatan)), po_sumber(so_nomor))")
     .in("id", poIds).order("nomor")) as any[];
 
   const perDb = new Map<string, unknown[][]>();
@@ -112,12 +113,14 @@ export async function eksporPO(poIds: number[]): Promise<string[]> {
       r["ITEM : NOTE"] = [d.diskon && d.diskon.includes("+") ? `disc ${d.diskon}` : "", so.length ? `SO: ${so.join(", ")}` : ""].filter(Boolean).join(" · ");
       if (g.nama) r["ITEM : WAREHOUSE NAME"] = g.nama;
       rows.push(KOLOM_IMPOR_PO.map((k) => r[k] ?? ""));
-      // promo "beli 10 bonus 1": baris bonus barang yang sama dengan harga 0
-      const bonus = hitungBonus(Number(d.qty), pb.kelipatan, pb.bonus_per_kelipatan);
+      // promo "beli 10 bonus 1" (pabrik atau per barang): baris bonus barang yang sama dengan harga 0,
+      // hanya kalau qty sudah mencapai syarat promo; harga barang tetap harga normal
+      const ab = aturanBonus(pb, hargaKini.get(d.barang.id)?.keterangan);
+      const bonus = ab ? Math.floor(Number(d.qty) / ab.beli) * ab.bonus : 0;
       if (bonus > 0) {
         const rb: Record<string, unknown> = {
           "ITEM : CODE": r["ITEM : CODE"], "ITEM : NAME": r["ITEM : NAME"], "ITEM : QUANTITY": bonus, "ITEM : UNIT": d.satuan,
-          "ITEM : UNIT PRICE": 0, "ITEM : NOTE": `bonus (beli ${pb.kelipatan} bonus ${pb.bonus_per_kelipatan})`,
+          "ITEM : UNIT PRICE": 0, "ITEM : NOTE": `bonus (promo beli ${ab!.beli} bonus ${ab!.bonus})`,
         };
         if (g.nama) rb["ITEM : WAREHOUSE NAME"] = g.nama;
         rows.push(KOLOM_IMPOR_PO.map((k) => rb[k] ?? ""));

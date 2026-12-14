@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ambilSemua, cek, DATABASES, hargaBerlaku, kodeDi, petaKode, supabase, type Barang, type DB, type HargaBerlaku, type Pabrik } from "../lib/supabase";
 import { hitungSaran, type BarisSO, type SaranBarang } from "../lib/saran";
-import { bulatkanKelipatan, hitungBonus, fmtQty, gabungDiskon, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
+import { aturanBonus, bulatkanKelipatan, infoBonus, fmtQty, gabungDiskon, fmtRp, fmtTanggal, hargaNet, hariIni, keAngka, normalDiskon } from "../lib/util";
 import { bacaStok, dipesanColy, stokColy, type Stok } from "../lib/stok";
 
 interface Upload { id: number; created_at: string; jenis: string }
@@ -502,7 +502,7 @@ export default function SaranPO() {
                             <td className="angka"><b>{fmtQty(b.kurang)}</b></td>
                             <td className="angka"><input type="number" min={0} step={pb.kelipatan ?? 1} value={b.qty} style={{ width: 70, textAlign: "right" }}
                                 onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} />
-                              {hitungBonus(b.qty, pb.kelipatan, pb.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, pb.kelipatan, pb.bonus_per_kelipatan))} bonus</div>}
+                              {(() => { const ib = infoBonus(b.qty, aturanBonus(pb, h?.keterangan)); return ib && <div className="kecil" style={ib.bonus ? { color: "var(--hijau)" } : undefined}>{ib.teks}</div>; })()}
                               {pb.kelipatan && b.qty % pb.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah)" }}>bukan kelipatan {pb.kelipatan}</div>}</td>
                             <td className="angka">{net == null
                               ? <IsiHarga barangId={b.barang!.id} pabrikId={pb.id} pilihan={pilihanHarga(pb.id, b.barang!.id)}
