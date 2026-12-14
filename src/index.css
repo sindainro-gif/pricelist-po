@@ -135,3 +135,6 @@ tr.grup-kepala td { background: var(--aksen-muda); font-weight: 600; }
 .truk.hijau { background: var(--hijau-muda); color: var(--hijau); }
 .truk.abu { background: #eef0f3; color: #9ca3af; text-decoration: line-through; }
 .truk.tiba-garis { background: white; border: 1px dashed #9ca3af; color: var(--redup); }
+.tabel-muatan { max-width: 860px; }
+.tabel-muatan td { vertical-align: middle; }
+.tabel-muatan select { width: 100%; }
