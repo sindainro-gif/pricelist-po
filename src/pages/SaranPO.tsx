@@ -117,14 +117,14 @@ export default function SaranPO() {
   /** kurangi dengan qty yang masih dipesan di PO Accurate (belum diterima) */
   const [kurangiPO, setKurangiPO] = useState(true);
   /** pabrik yang daftar barangnya sedang ditampilkan (default tertutup supaya ringkas) */
-  const [terbuka, setTerbuka] = useState<Set<number>>(new Set());
+  const [terbuka, setTerbuka] = useState<Set<string>>(new Set());
   /** barang SO dari pabrik yang PO-nya dibuat di database lain (dipesan lewat SO internal di database itu) */
   const [dbLain, setDbLain] = useState<{ pabrik: string; db: string; barang: number }[]>([]);
-  /** pabrik yang tidak dibuatkan draft PO (centang pabrik dilepas) */
-  const [lewatiPabrik, setLewatiPabrik] = useState<Set<number>>(new Set());
-  const ikut = (pid: number) => !lewatiPabrik.has(pid);
-  const centangPabrik = (pid: number, on: boolean) =>
-    setLewatiPabrik((s) => { const x = new Set(s); if (on) x.delete(pid); else x.add(pid); return x; });
+  /** grup pemasok yang tidak dibuatkan draft PO (centang dilepas) */
+  const [lewatiPabrik, setLewatiPabrik] = useState<Set<string>>(new Set());
+  const ikut = (g: string) => !lewatiPabrik.has(g);
+  const centangPabrik = (g: string, on: boolean) =>
+    setLewatiPabrik((s) => { const x = new Set(s); if (on) x.delete(g); else x.add(g); return x; });
 
   useEffect(() => { muat(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [db, kurangiStok, kurangiPO]);
 
@@ -187,14 +187,34 @@ export default function SaranPO() {
     setMemuat(false);
   }
 
+  /**
+   * Satu grup = satu PO: pabrik dengan pemasok Accurate yang sama (kode pemasok sama di database PO)
+   * digabung, mis. Sanpu Line + Boksu + Bola Dunia = PT. Delapan Pilar Plastik.
+   */
+  const grupDari = (pid: number) => {
+    const p = pabrik.find((x) => x.id === pid);
+    const d = p?.database_pembelian ?? db;
+    const k = p?.kode_pemasok?.[d];
+    return k ? `${d}|${k}` : `pabrik|${pid}`;
+  };
   const perPabrik = useMemo(() => {
-    const m = new Map<number, Baris[]>();
+    const m = new Map<string, Baris[]>();
     for (const b of baris) if (b.barang) {
-      if (!m.has(b.barang.pabrik_id)) m.set(b.barang.pabrik_id, []);
-      m.get(b.barang.pabrik_id)!.push(b);
+      const g = grupDari(b.barang.pabrik_id);
+      if (!m.has(g)) m.set(g, []);
+      m.get(g)!.push(b);
     }
     return m;
-  }, [baris]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baris, pabrik, db]);
+  /** pabrik dalam satu grup, urut dari yang barangnya paling banyak (dipakai sebagai pabrik PO) */
+  const pabrikGrup = (daftar: Baris[]) => {
+    const n = new Map<number, number>();
+    for (const b of daftar) n.set(b.barang!.pabrik_id, (n.get(b.barang!.pabrik_id) ?? 0) + 1);
+    return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => pabrik.find((x) => x.id === id)).filter(Boolean) as Pabrik[];
+  };
+  const namaGrup = (daftar: Baris[]) => pabrikGrup(daftar).map((p) => p.nama).join(" + ");
+  const pabrikBaris = (b: Baris) => pabrik.find((x) => x.id === b.barang!.pabrik_id);
   const tidakDikenal = baris.filter((b) => !b.barang);
 
   /** Database tempat PO pabrik ini dibuat (mis. Yoyo selalu lewat pelangi). */
@@ -264,18 +284,19 @@ export default function SaranPO() {
     try {
       const tanggal = hariIni();
       let jumlah = 0;
-      for (const [pabrikId, daftar] of perPabrik) {
-        if (!ikut(pabrikId)) continue;
+      for (const [g, daftar] of perPabrik) {
+        if (!ikut(g)) continue;
         const dipilih = daftar.filter((b) => b.pilih && b.qty > 0 && !nonaktifDiAccurate(b.barang!));
         if (!dipilih.length) continue;
         const { data: nomor } = await supabase.rpc("nomor_po_berikutnya", { p_tanggal: tanggal });
-        // pabrik tertentu selalu dibeli lewat satu database (mis. Biggy lewat pelangi)
+        // pabrik PO = pabrik dengan barang terbanyak di grup pemasok ini; database PO mengikuti pabrik itu
+        const pabrikId = pabrikGrup(dipilih)[0].id;
         const dbPO = pabrik.find((p) => p.id === pabrikId)?.database_pembelian ?? db;
         const po = cek(await supabase.from("po").insert({ pabrik_id: pabrikId, nomor, tanggal, database_accurate: dbPO, sumber: "otomatis", status: "draft" }).select().single());
         const det = cek(await supabase.from("po_detail").insert(dipilih.map((b) => {
           const h = harga.get(b.barang!.id);
           return { po_id: po.id, barang_id: b.barang!.id, qty: b.qty, satuan: b.barang!.satuan || "Coly", harga: h?.harga ?? 0,
-            diskon: gabungDiskon(h?.diskon, pabrik.find((p) => p.id === pabrikId)?.diskon_tambahan), harga_pricelist: h?.harga ?? null };
+            diskon: gabungDiskon(h?.diskon, pabrikBaris(b)?.diskon_tambahan), harga_pricelist: h?.harga ?? null };
         })).select("id, barang_id"));
         const sumber = [];
         for (const d of det) {
@@ -299,7 +320,7 @@ export default function SaranPO() {
   }
 
   const umurSO = upload.so ? (Date.now() - new Date(upload.so.created_at).getTime()) / 3600000 : null;
-  const jumlahDipilih = baris.filter((b) => b.barang && ikut(b.barang.pabrik_id) && b.pilih && b.qty > 0).length;
+  const jumlahDipilih = baris.filter((b) => b.barang && ikut(grupDari(b.barang.pabrik_id)) && b.pilih && b.qty > 0).length;
   const pabrikDipilih = [...perPabrik.entries()].filter(([pid, d]) => ikut(pid) && d.some((b) => b.pilih && b.qty > 0)).length;
 
   return (
@@ -391,19 +412,19 @@ export default function SaranPO() {
       {perPabrik.size > 0 && (() => {
         // ringkasan semua pabrik yang dicentang
         let jmlBarang = 0, jmlColy = 0, totalRp = 0, tanpaHarga = 0;
-        for (const [pid, daftar] of perPabrik) {
-          if (!ikut(pid)) continue;
-          const p = pabrik.find((x) => x.id === pid);
+        for (const [g, daftar] of perPabrik) {
+          if (!ikut(g)) continue;
           for (const b of daftar) {
             if (!b.pilih || b.qty <= 0) continue;
             const h = harga.get(b.barang!.id);
+            const p = pabrikBaris(b);
             jmlBarang++; jmlColy += b.qty;
             if (h && p) totalRp += hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) * b.qty; else tanpaHarga++;
           }
         }
         return (
           <div className="kartu ringkasan">
-            <div><div className="kecil">Pabrik</div><b>{pabrikDipilih} / {perPabrik.size}</b></div>
+            <div><div className="kecil">PO (pemasok)</div><b>{pabrikDipilih} / {perPabrik.size}</b></div>
             <div><div className="kecil">Barang dipilih</div><b>{jmlBarang}</b></div>
             <div><div className="kecil">Total coly</div><b>{fmtQty(jmlColy)}</b></div>
             <div><div className="kecil">Total</div><b>{fmtRp(totalRp)}</b></div>
@@ -415,11 +436,13 @@ export default function SaranPO() {
         );
       })()}
 
-      {[...perPabrik.entries()].sort((a, b) => (pabrik.find((x) => x.id === a[0])?.nama ?? "").localeCompare(pabrik.find((x) => x.id === b[0])?.nama ?? ""))
+      {[...perPabrik.entries()].sort((a, b) => namaGrup(a[1]).localeCompare(namaGrup(b[1])))
         .map(([pid, daftar]) => {
-        const p = pabrik.find((x) => x.id === pid);
-        if (!p) return null; // data database sebelumnya, sedang dihitung ulang
-        const netDari = (b: Baris) => { const h = harga.get(b.barang!.id); return h ? hargaNet(h.harga, gabungDiskon(h.diskon, p.diskon_tambahan)) : null; };
+        const anggota = pabrikGrup(daftar);
+        if (!anggota.length) return null; // data database sebelumnya, sedang dihitung ulang
+        const p = anggota[0];
+        const multi = anggota.length > 1;
+        const netDari = (b: Baris) => { const h = harga.get(b.barang!.id); return h ? hargaNet(h.harga, gabungDiskon(h.diskon, pabrikBaris(b)?.diskon_tambahan)) : null; };
         const dipilih = daftar.filter((b) => b.pilih && b.qty > 0);
         const total = dipilih.reduce((t, b) => t + (netDari(b) ?? 0) * b.qty, 0);
         const coly = dipilih.reduce((t, b) => t + b.qty, 0);
@@ -432,12 +455,13 @@ export default function SaranPO() {
               <span className="panah">{buka1 ? "▾" : "▸"}</span>
               <input type="checkbox" checked={ikut(pid)} title="Centang untuk dibuatkan draft PO"
                 onClick={(e) => e.stopPropagation()} onChange={(e) => centangPabrik(pid, e.target.checked)} />
-              <b className="pabrik-nama">{p.nama}</b>
+              <b className="pabrik-nama">{anggota.map((x) => x.nama).join(" + ")}</b>
+              {multi && <span className="chip" title="Pabrik dengan pemasok Accurate yang sama dijadikan satu PO">1 PO · {p.kode_pemasok?.[p.database_pembelian ?? db]}</span>}
               <span className="chip">{dipilih.length}/{daftar.length} barang</span>
               <span className="chip">{fmtQty(coly)} coly</span>
               {tanpaHarga > 0 && <span className="chip merah">{tanpaHarga} tanpa harga</span>}
-              {p.kelipatan && <span className="chip kuning">beli {p.kelipatan}{p.bonus_per_kelipatan ? ` bonus ${p.bonus_per_kelipatan}` : ""}</span>}
-              {p.diskon_tambahan && <span className="chip kuning">potongan {p.diskon_tambahan}</span>}
+              {anggota.filter((x) => x.kelipatan).map((x) => <span key={"k" + x.id} className="chip kuning">{multi ? `${x.nama}: ` : ""}beli {x.kelipatan}{x.bonus_per_kelipatan ? ` bonus ${x.bonus_per_kelipatan}` : ""}</span>)}
+              {anggota.filter((x) => x.diskon_tambahan).map((x) => <span key={"d" + x.id} className="chip kuning">{multi ? `${x.nama}: ` : ""}potongan {x.diskon_tambahan}</span>)}
               {!ikut(pid) && <span className="chip">tidak dibuatkan PO</span>}
               <span style={{ flex: 1 }} />
               <b className="pabrik-total">{fmtRp(total)}</b>
@@ -452,6 +476,7 @@ export default function SaranPO() {
                   <tbody>
                     {daftar.map((b) => {
                       const h = harga.get(b.barang!.id);
+                      const pb = pabrikBaris(b) ?? p;
                       const net = netDari(b);
                       const masalah = masalahAccurate(b.barang!);
                       const st = stokColy(stok.get(`${db}|${b.kode}`));
@@ -461,7 +486,7 @@ export default function SaranPO() {
                           <tr className={b.pilih ? "" : "tidak-dipilih"}>
                             <td><input type="checkbox" checked={b.pilih} disabled={!!masalah} onChange={(e) => ubah(b.kode, { pilih: e.target.checked })} /></td>
                             <td>
-                              <div className="kode-kecil">{b.kode}</div>
+                              <div className="kode-kecil">{b.kode}{multi && ` · ${pb.nama}`}</div>
                               <div>{b.barang!.nama}</div>
                               {(!b.barang!.aktif || masalah || h?.keterangan) && (
                                 <div className="baris" style={{ gap: 4, marginTop: 3 }}>
@@ -475,12 +500,12 @@ export default function SaranPO() {
                             <td className="angka">{st == null ? <span className="redup">–</span> : nol(st)}</td>
                             <td className="angka">{nol(b.po_accurate)}</td>
                             <td className="angka"><b>{fmtQty(b.kurang)}</b></td>
-                            <td className="angka"><input type="number" min={0} step={p.kelipatan ?? 1} value={b.qty} style={{ width: 70, textAlign: "right" }}
+                            <td className="angka"><input type="number" min={0} step={pb.kelipatan ?? 1} value={b.qty} style={{ width: 70, textAlign: "right" }}
                                 onChange={(e) => ubah(b.kode, { qty: Number(e.target.value) })} />
-                              {hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, p.kelipatan, p.bonus_per_kelipatan))} bonus</div>}
-                              {p.kelipatan && b.qty % p.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah)" }}>bukan kelipatan {p.kelipatan}</div>}</td>
+                              {hitungBonus(b.qty, pb.kelipatan, pb.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, pb.kelipatan, pb.bonus_per_kelipatan))} bonus</div>}
+                              {pb.kelipatan && b.qty % pb.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah)" }}>bukan kelipatan {pb.kelipatan}</div>}</td>
                             <td className="angka">{net == null
-                              ? <IsiHarga barangId={b.barang!.id} pabrikId={pid} pilihan={pilihanHarga(pid, b.barang!.id)}
+                              ? <IsiHarga barangId={b.barang!.id} pabrikId={pb.id} pilihan={pilihanHarga(pb.id, b.barang!.id)}
                                   onTersimpan={(hb) => setHarga((m) => new Map(m).set(hb.barang_id, hb))}
                                   onDigabung={(sid) => setSemuaBarang((x) => x.filter((y) => y.id !== sid))} />
                               : <>{fmtRp(net)}{h?.pricelist_id && h.berlaku_dari === "2000-01-01" && <div className="kecil">harga manual</div>}</>}</td>
@@ -513,21 +538,20 @@ export default function SaranPO() {
         <div className="kartu baris">
           <div style={{ width: "100%" }}>
             <div className="baris kecil" style={{ marginBottom: 6 }}>
-              <b>Pabrik yang dibuatkan PO:</b>
+              <b>Dibuatkan PO:</b>
               <button className="tautan kecil" onClick={() => setLewatiPabrik(new Set())}>pilih semua</button>
               <button className="tautan kecil" onClick={() => setLewatiPabrik(new Set(perPabrik.keys()))}>kosongkan</button>
             </div>
             <div className="baris" style={{ flexWrap: "wrap", gap: "4px 14px", marginBottom: 10 }}>
-              {[...perPabrik.keys()].map((pid) => pabrik.find((p) => p.id === pid)).filter(Boolean)
-                .sort((a, b) => a!.nama.localeCompare(b!.nama)).map((p) => (
-                  <label key={p!.id} className="baris kecil" style={{ gap: 4, cursor: "pointer" }}>
-                    <input type="checkbox" checked={ikut(p!.id)} onChange={(e) => centangPabrik(p!.id, e.target.checked)} />{p!.nama}
+              {[...perPabrik.entries()].sort((a, b) => namaGrup(a[1]).localeCompare(namaGrup(b[1]))).map(([g, d]) => (
+                  <label key={g} className="baris kecil" style={{ gap: 4, cursor: "pointer" }}>
+                    <input type="checkbox" checked={ikut(g)} onChange={(e) => centangPabrik(g, e.target.checked)} />{namaGrup(d)}
                   </label>
                 ))}
             </div>
           </div>
           <button disabled={proses || jumlahDipilih === 0} onClick={buatDraft}>
-            {proses ? "Membuat…" : `Buat draft PO (${pabrikDipilih} pabrik, ${jumlahDipilih} barang)`}
+            {proses ? "Membuat…" : `Buat draft PO (${pabrikDipilih} PO, ${jumlahDipilih} barang)`}
           </button>
           <span className="kecil">Draft bisa diubah dulu sebelum diekspor ke Accurate.</span>
         </div>

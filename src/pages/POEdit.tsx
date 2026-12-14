@@ -11,6 +11,8 @@ export default function POEdit() {
   const nav = useNavigate();
   const [po, setPo] = useState<PO | null>(null);
   const [pabrik, setPabrik] = useState<Pabrik | null>(null);
+  /** semua pabrik dengan pemasok Accurate yang sama (satu PO bisa berisi beberapa merek, mis. Sanpu Line + Boksu) */
+  const [grup, setGrup] = useState<Pabrik[]>([]);
   const [barang, setBarang] = useState<Barang[]>([]);
   const [harga, setHarga] = useState<Map<number, HargaBerlaku>>(new Map());
   const [baris, setBaris] = useState<Baris[]>([]);
@@ -22,9 +24,14 @@ export default function POEdit() {
   async function muat() {
     const p = cek(await supabase.from("po").select("*").eq("id", id).single()) as PO;
     setPo(p);
+    const semuaPabrik = cek(await supabase.from("pabrik").select("*")) as Pabrik[];
+    const utama = semuaPabrik.find((x) => x.id === p.pabrik_id)!;
+    const kode = utama.kode_pemasok?.[p.database_accurate];
+    const anggota = kode ? semuaPabrik.filter((x) => x.kode_pemasok?.[p.database_accurate] === kode) : [utama];
+    setGrup([utama, ...anggota.filter((x) => x.id !== utama.id)]);
     const [pb, b, h, d] = await Promise.all([
-      supabase.from("pabrik").select("*").eq("id", p.pabrik_id).single(),
-      ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").eq("pabrik_id", p.pabrik_id).order("nama").range(a, z)),
+      Promise.resolve({ data: utama }),
+      ambilSemua<Barang>((a, z) => supabase.from("barang").select("*").in("pabrik_id", anggota.map((x) => x.id)).order("nama").range(a, z)),
       hargaBerlaku(p.tanggal),
       supabase.from("po_detail").select("*, po_sumber(*)").eq("po_id", id).order("id"),
     ]);
@@ -47,7 +54,7 @@ export default function POEdit() {
 
   function tambah(b: Barang) {
     const h = harga.get(b.id);
-    setBaris([...baris, { barang_id: b.id, qty: 1, satuan: b.satuan || "Coly", harga: h?.harga ?? 0, diskon: gabungDiskon(h?.diskon, pabrik?.diskon_tambahan), harga_pricelist: h?.harga ?? null, sumber: [] }]);
+    setBaris([...baris, { barang_id: b.id, qty: 1, satuan: b.satuan || "Coly", harga: h?.harga ?? 0, diskon: gabungDiskon(h?.diskon, grup.find((x) => x.id === b.pabrik_id)?.diskon_tambahan), harga_pricelist: h?.harga ?? null, sumber: [] }]);
     setCari("");
     setBerubah(true);
   }
@@ -94,7 +101,7 @@ export default function POEdit() {
       <div className="kepala">
         <div>
           <h1>{po.nomor} <span className={`lencana ${po.status}`}>{po.status}</span></h1>
-          <p>{pabrik.nama} · database {po.database_accurate} · {po.sumber === "otomatis" ? "dibuat dari SO" : "manual"}
+          <p>{grup.map((x) => x.nama).join(" + ")} · pemasok {pabrik.kode_pemasok?.[po.database_accurate] ?? "-"} · database {po.database_accurate} · {po.sumber === "otomatis" ? "dibuat dari SO" : "manual"}
             {po.diekspor_at && ` · diekspor ${fmtTanggal(po.diekspor_at)}`}</p>
         </div>
         <Link to="/po"><button className="kedua">Kembali</button></Link>
@@ -116,7 +123,7 @@ export default function POEdit() {
             <input placeholder="Tambah barang: ketik nama atau kode…" value={cari} onChange={(e) => setCari(e.target.value)} style={{ width: "100%" }} />
             {cari.length >= 2 && hasilCari.length === 0 && (
               <div className="peringatan kecil" style={{ marginTop: 6 }}>
-                Tidak ada barang "{cari}" di master {pabrik.nama} (atau sudah ada di PO ini). Kalau barangnya ada di Accurate,
+                Tidak ada barang "{cari}" di master {grup.map((x) => x.nama).join(" / ")} (atau sudah ada di PO ini). Kalau barangnya ada di Accurate,
                 upload ulang daftar barang di menu <Link to="/accurate">Upload Data Accurate</Link>.
               </div>
             )}
@@ -141,6 +148,7 @@ export default function POEdit() {
             <tbody>
               {baris.map((b, i) => {
                 const br = bMap.get(b.barang_id);
+                const pb = grup.find((x) => x.id === br?.pabrik_id) ?? pabrik;
                 const beda = b.harga_pricelist != null && Number(b.harga) !== Number(b.harga_pricelist);
                 const net = hargaNet(b.harga, b.diskon);
                 return (
@@ -154,9 +162,9 @@ export default function POEdit() {
                       return masalah && <span className="lencana belum" style={{ marginLeft: 6 }} title="Tidak ikut diekspor">{masalah} di Accurate {po.database_accurate}</span>;
                     })()}{br?.isi_per_coly ? <div className="kecil">isi {br.isi_per_coly} {br.isi_satuan}</div> : null}
                       {harga.get(b.barang_id)?.keterangan && <div className="lencana baru" style={{ whiteSpace: "normal" }}>Promo: {harga.get(b.barang_id)!.keterangan}</div>}</td>
-                    <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} step={pabrik.kelipatan ?? 1} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}
-                      {hitungBonus(b.qty, pabrik.kelipatan, pabrik.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, pabrik.kelipatan, pabrik.bonus_per_kelipatan))} bonus</div>}
-                      {pabrik.kelipatan && b.qty % pabrik.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah, #c00)" }}>bukan kelipatan {pabrik.kelipatan}</div>}
+                    <td style={{ width: 90 }}>{bisaUbah ? <input type="number" min={0} step={pb.kelipatan ?? 1} value={b.qty} onChange={(e) => ubah(i, { qty: Number(e.target.value) })} /> : fmtQty(b.qty)}
+                      {hitungBonus(b.qty, pb.kelipatan, pb.bonus_per_kelipatan) > 0 && <div className="kecil">+{fmtQty(hitungBonus(b.qty, pb.kelipatan, pb.bonus_per_kelipatan))} bonus</div>}
+                      {pb.kelipatan && b.qty % pb.kelipatan !== 0 && <div className="kecil" style={{ color: "var(--merah, #c00)" }}>bukan kelipatan {pb.kelipatan}</div>}
                       {(() => { const st = stokColy(stok.get(`${po.database_accurate}|${kodeDi(br, po.database_accurate)}`)); return st == null ? null : <div className="kecil">stok {fmtQty(st)}</div>; })()}</td>
                     <td style={{ width: 120 }}>{bisaUbah ? <input type="number" value={b.harga} onChange={(e) => ubah(i, { harga: Number(e.target.value) })} /> : fmtRp(b.harga)}
                       {beda && <div className="kecil">pricelist {fmtRp(b.harga_pricelist)}</div>}

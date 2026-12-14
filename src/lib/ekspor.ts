@@ -74,7 +74,7 @@ export async function eksporPO(poIds: number[]): Promise<string[]> {
   const periksa = await pemeriksaAccurate();
   const dilewati: string[] = [];
   const pos = cek(await supabase.from("po")
-    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, kode_db, status_accurate, nama), po_sumber(so_nomor))")
+    .select("id, nomor, tanggal, catatan, database_accurate, pabrik(nama, kode_pemasok, ppn, kelipatan, bonus_per_kelipatan), po_detail(id, qty, satuan, harga, diskon, barang(kode_accurate, kode_db, status_accurate, nama, pabrik(nama, kelipatan, bonus_per_kelipatan)), po_sumber(so_nomor))")
     .in("id", poIds).order("nomor")) as any[];
 
   const perDb = new Map<string, unknown[][]>();
@@ -102,7 +102,9 @@ export async function eksporPO(poIds: number[]): Promise<string[]> {
       const so = [...new Set((d.po_sumber as { so_nomor: string }[]).map((x) => x.so_nomor))];
       const persen = diskonEfektif(d.diskon);
       r["ITEM : CODE"] = kodeDi(d.barang, po.database_accurate);
-      r["ITEM : NAME"] = namaAccurate(d.barang.nama, po.pabrik.nama);
+      // satu PO bisa berisi beberapa merek dari pemasok yang sama: nama & promo mengikuti pabrik barangnya
+      const pb = d.barang.pabrik ?? po.pabrik;
+      r["ITEM : NAME"] = namaAccurate(d.barang.nama, pb.nama);
       r["ITEM : QUANTITY"] = Number(d.qty);
       r["ITEM : UNIT"] = d.satuan;
       r["ITEM : UNIT PRICE"] = Number(d.harga);
@@ -111,11 +113,11 @@ export async function eksporPO(poIds: number[]): Promise<string[]> {
       if (g.nama) r["ITEM : WAREHOUSE NAME"] = g.nama;
       rows.push(KOLOM_IMPOR_PO.map((k) => r[k] ?? ""));
       // promo "beli 10 bonus 1": baris bonus barang yang sama dengan harga 0
-      const bonus = hitungBonus(Number(d.qty), po.pabrik.kelipatan, po.pabrik.bonus_per_kelipatan);
+      const bonus = hitungBonus(Number(d.qty), pb.kelipatan, pb.bonus_per_kelipatan);
       if (bonus > 0) {
         const rb: Record<string, unknown> = {
           "ITEM : CODE": r["ITEM : CODE"], "ITEM : NAME": r["ITEM : NAME"], "ITEM : QUANTITY": bonus, "ITEM : UNIT": d.satuan,
-          "ITEM : UNIT PRICE": 0, "ITEM : NOTE": `bonus (beli ${po.pabrik.kelipatan} bonus ${po.pabrik.bonus_per_kelipatan})`,
+          "ITEM : UNIT PRICE": 0, "ITEM : NOTE": `bonus (beli ${pb.kelipatan} bonus ${pb.bonus_per_kelipatan})`,
         };
         if (g.nama) rb["ITEM : WAREHOUSE NAME"] = g.nama;
         rows.push(KOLOM_IMPOR_PO.map((k) => rb[k] ?? ""));
