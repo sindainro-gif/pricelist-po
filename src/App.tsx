@@ -16,6 +16,7 @@ import POEdit from "./pages/POEdit";
 import BarangBaru from "./pages/BarangBaru";
 import Pengaturan from "./pages/Pengaturan";
 import HargaJual from "./pages/HargaJual";
+import Kalender from "./pages/Kalender";
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -38,6 +39,7 @@ export default function App() {
         <NavLink to="/saran-po">Saran PO (Senin)</NavLink>
         <NavLink to="/po">Daftar PO</NavLink>
         <NavLink to="/barang-baru">Ekspor Barang Baru</NavLink>
+        <NavLink to="/kalender">Kalender Truk</NavLink>
         <div className="grup">Penjualan</div>
         <NavLink to="/harga-jual">Cek Harga Jual</NavLink>
         <div className="grup">Master</div>
@@ -68,6 +70,7 @@ export default function App() {
           <Route path="/barang-baru" element={<BarangBaru />} />
           <Route path="/pengaturan" element={<Pengaturan />} />
           <Route path="/harga-jual" element={<HargaJual />} />
+          <Route path="/kalender" element={<Kalender />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>

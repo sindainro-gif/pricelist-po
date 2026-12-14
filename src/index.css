@@ -118,3 +118,20 @@ tr.grup-kepala td { background: var(--aksen-muda); font-weight: 600; }
 .redup { color: var(--redup) !important; opacity: .7; }
 .tabel-saran td.aksi button.redup { visibility: hidden; }
 .tabel-saran tbody tr:hover td.aksi button.redup { visibility: visible; }
+
+/* Kalender truk */
+.kalender { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--garis); border-left: 1px solid var(--garis); }
+.kal-hari { font-size: 12px; color: var(--redup); font-weight: 600; padding: 6px 8px; background: #fafbfc; border-right: 1px solid var(--garis); border-bottom: 1px solid var(--garis); }
+.kal-sel { min-height: 96px; padding: 4px 6px; border-right: 1px solid var(--garis); border-bottom: 1px solid var(--garis); cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.kal-sel:hover { background: #f8fafc; }
+.kal-sel.luar { background: #fbfbfc; }
+.kal-sel.luar .kal-tgl { color: #c0c4cc; }
+.kal-sel.hari-ini .kal-tgl { background: var(--aksen); color: white; border-radius: 99px; width: 22px; text-align: center; }
+.kal-tgl { font-size: 12px; font-weight: 600; color: var(--redup); }
+.truk { display: block; font-size: 11.5px; line-height: 1.35; padding: 2px 6px; border-radius: 5px; background: #eef0f3; color: #374151; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.baris .truk { display: inline-block; }
+.truk.kuning { background: var(--kuning-muda); color: #8a6100; }
+.truk.biru { background: var(--aksen-muda); color: var(--aksen); }
+.truk.hijau { background: var(--hijau-muda); color: var(--hijau); }
+.truk.abu { background: #eef0f3; color: #9ca3af; text-decoration: line-through; }
+.truk.tiba-garis { background: white; border: 1px dashed #9ca3af; color: var(--redup); }
