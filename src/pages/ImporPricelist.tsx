@@ -100,7 +100,9 @@ export default function ImporPricelist() {
       const baca = async (hal?: number) => {
         const { data, error } = await supabase.functions.invoke("baca-pricelist", {
           body: { file_base64: base64, media_type: file.type, pabrik: pb.nama, ...(hal ? { halaman: hal, total_halaman: halaman } : {}),
-            ...(jenis === "chat" ? { daftar_harga: daftarHarga(b, h) } : {}) },
+            ...(jenis === "chat" ? { daftar_harga: daftarHarga(b, h) } : {}),
+            // catatan di menu Pabrik dipakai sebagai aturan khusus, mis. "Supreme = rata-rata Tosca, Coklat, Ungu"
+            ...(pb.catatan?.trim() ? { aturan_pabrik: pb.catatan.trim() } : {}) },
         });
         if (error) {
           let pesan = error.message;
