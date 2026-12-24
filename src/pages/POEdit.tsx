@@ -18,6 +18,8 @@ export default function POEdit() {
   const [baris, setBaris] = useState<Baris[]>([]);
   const [stok, setStok] = useState<Map<string, Stok>>(new Map());
   const [cari, setCari] = useState("");
+  /** database yang PO-nya selalu tanpa pajak (menu Pengaturan) */
+  const [tanpaPajak, setTanpaPajak] = useState(false);
   const [berubah, setBerubah] = useState(false);
   const [pesan, setPesan] = useState<{ ok: boolean; teks: string } | null>(null);
 
@@ -35,6 +37,8 @@ export default function POEdit() {
       hargaBerlaku(p.tanggal),
       supabase.from("po_detail").select("*, po_sumber(*)").eq("po_id", id).order("id"),
     ]);
+    supabase.from("pengaturan").select("nilai").eq("kunci", "gudang").maybeSingle()
+      .then(({ data }) => setTanpaPajak(!!data?.nilai?.[p.database_accurate]?.tanpa_pajak));
     setPabrik(pb.data);
     setBarang(b);
     setHarga(h);
@@ -180,7 +184,7 @@ export default function POEdit() {
               })}
               {baris.length === 0 && <tr><td colSpan={9} className="kecil">Belum ada barang.</td></tr>}
             </tbody>
-            <tfoot><tr><td colSpan={6} className="angka"><b>Total{pabrik.ppn ? " (termasuk PPN)" : ""}</b></td><td className="angka"><b>{fmtRp(total)}</b></td><td colSpan={2}></td></tr></tfoot>
+            <tfoot><tr><td colSpan={6} className="angka"><b>Total{pabrik.ppn && !tanpaPajak ? " (termasuk PPN)" : ""}</b></td><td className="angka"><b>{fmtRp(total)}</b></td><td colSpan={2}></td></tr></tfoot>
           </table>
         </div>
       </div>

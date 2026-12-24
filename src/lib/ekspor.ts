@@ -62,7 +62,7 @@ export function diskonEfektif(diskon: string): number {
 }
 
 /** Pengaturan PO per database: gudang, alamat kirim (wajib di Accurate), metode pengiriman (custom field wajib = CUSTOM CHARACTER 1). */
-export interface Gudang { nama: string; alamat: string; metode?: string }
+export interface Gudang { nama: string; alamat: string; metode?: string; /** PO di database ini tidak kena pajak, apa pun pengaturan PPN pabriknya */ tanpa_pajak?: boolean }
 
 /**
  * File impor Pesanan Pembelian Accurate, persis mengikuti template "purchase-order-import-file-new-format":
@@ -94,9 +94,10 @@ export async function eksporPO(poIds: number[]): Promise<string[]> {
         r["SUPPLIER NO"] = po.pabrik.kode_pemasok?.[po.database_accurate] ?? "";
         r["ORDER DATE"] = fmtTanggal(po.tanggal);
         r["SHIPPING ADDRESS"] = g.alamat ?? "";
-        r["VAT TAXABLE"] = po.pabrik.ppn ? "YES" : "NO";
+        const kenaPajak = po.pabrik.ppn && !g.tanpa_pajak;
+        r["VAT TAXABLE"] = kenaPajak ? "YES" : "NO";
         // harga pricelist pabrik sudah termasuk PPN
-        r["TOTAL INCLUDES VAT"] = po.pabrik.ppn ? "YES" : "NO";
+        r["TOTAL INCLUDES VAT"] = kenaPajak ? "YES" : "NO";
         r["CUSTOM CHARACTER 1"] = g.metode?.trim() || "Non Franco";
         r["DESCRIPTION"] = [`PO ${po.nomor}`, po.catatan].filter(Boolean).join(" · ");
       }

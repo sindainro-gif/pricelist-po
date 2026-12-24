@@ -17,6 +17,7 @@ import BarangBaru from "./pages/BarangBaru";
 import Pengaturan from "./pages/Pengaturan";
 import HargaJual from "./pages/HargaJual";
 import Kalender from "./pages/Kalender";
+import POFoto from "./pages/POFoto";
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -37,6 +38,7 @@ export default function App() {
         <NavLink to="/" end>Beranda</NavLink>
         <div className="grup">Pembelian</div>
         <NavLink to="/saran-po">Saran PO (Senin)</NavLink>
+        <NavLink to="/po-foto">PO dari Foto</NavLink>
         <NavLink to="/po">Daftar PO</NavLink>
         <NavLink to="/barang-baru">Ekspor Barang Baru</NavLink>
         <NavLink to="/kalender">Kalender Truk</NavLink>
@@ -65,6 +67,7 @@ export default function App() {
           <Route path="/pricelist/:id" element={<PricelistDetail />} />
           <Route path="/accurate" element={<DataAccurate />} />
           <Route path="/saran-po" element={<SaranPO />} />
+          <Route path="/po-foto" element={<POFoto />} />
           <Route path="/po" element={<POList />} />
           <Route path="/po/:id" element={<POEdit />} />
           <Route path="/barang-baru" element={<BarangBaru />} />

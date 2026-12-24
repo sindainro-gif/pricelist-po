@@ -42,7 +42,12 @@ export default function Pengaturan() {
                 <input value={gudang[d]?.nama ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { ...gudang[d], alamat: gudang[d]?.alamat ?? "", nama: e.target.value } })} />
               </label>
               <label>Metode pengiriman di {d}
-                <input placeholder="Non Franco" value={gudang[d]?.metode ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { nama: gudang[d]?.nama ?? "", alamat: gudang[d]?.alamat ?? "", metode: e.target.value } })} />
+                <input placeholder="Non Franco" value={gudang[d]?.metode ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { ...gudang[d], nama: gudang[d]?.nama ?? "", alamat: gudang[d]?.alamat ?? "", metode: e.target.value } })} />
+              </label>
+              <label>Pajak PO di {d}
+                <select value={gudang[d]?.tanpa_pajak ? "0" : "1"} onChange={(e) => setGudang({ ...gudang, [d]: { ...gudang[d], nama: gudang[d]?.nama ?? "", alamat: gudang[d]?.alamat ?? "", tanpa_pajak: e.target.value === "0" } })}>
+                  <option value="1">ikut PPN di menu Pabrik</option><option value="0">selalu tanpa pajak</option>
+                </select>
               </label>
               <label>Alamat kirim di {d} *
                 <textarea rows={2} value={gudang[d]?.alamat ?? ""} onChange={(e) => setGudang({ ...gudang, [d]: { ...gudang[d], nama: gudang[d]?.nama ?? "", alamat: e.target.value } })} />

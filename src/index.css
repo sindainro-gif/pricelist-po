@@ -138,3 +138,15 @@ tr.grup-kepala td { background: var(--aksen-muda); font-weight: 600; }
 .tabel-muatan { max-width: 860px; }
 .tabel-muatan td { vertical-align: middle; }
 .tabel-muatan select { width: 100%; }
+
+/* PO dari foto */
+.area-foto { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 16px; text-align: center; border: 2px dashed var(--garis); border-radius: 10px; cursor: pointer; }
+.area-foto:hover, .area-foto:focus-within { border-color: var(--aksen); background: var(--aksen-muda); }
+.area-foto input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.area-foto b { color: var(--aksen); }
+.foto-kecil { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.foto-kecil img { height: 120px; max-width: 160px; object-fit: contain; border: 1px solid var(--garis); border-radius: 6px; }
+.po-foto { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+.foto-asli { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+.foto-asli img { width: 100%; display: block; }
+@media (max-width: 1100px) { .po-foto { grid-template-columns: minmax(0, 1fr); } .foto-asli { position: static; order: -1; max-height: 320px; } }
